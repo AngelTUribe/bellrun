@@ -1,13 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import ControlDeck from './components/ControlDeck.jsx'
 import CharacterModal from './components/CharacterModal.jsx'
 import ElevatorWorld from './components/ElevatorWorld.jsx'
 import Header from './components/Header.jsx'
 import HowToPlayModal from './components/HowToPlayModal.jsx'
 import PixelSkylineBg from './components/PixelSkylineBg.jsx'
 import ResultsModal from './components/ResultsModal.jsx'
-import StockChart from './components/StockChart.jsx'
-import Watchlist from './components/Watchlist.jsx'
 import {
   benchmarkValue,
   cacheMarketDay,
@@ -22,10 +19,12 @@ import {
   STARTING_BALANCE,
 } from './utils/marketData.js'
 import { DEFAULT_AVATAR } from './utils/avatar.js'
+import { setElevatorSoundMuted } from './utils/elevatorSound.js'
 import './App.css'
 
 const API_KEY_STORAGE = 'wally-twelve-data-key'
 const FAST_FORWARD_KEY = 'wally-fast-forward'
+const ELEVATOR_SOUND_MUTED_KEY = 'wally-elevator-sound-muted'
 const PROFILE_STORAGE_KEY = 'wally-player-profile'
 const PLAYERS_STORAGE_KEY = 'wally-players'
 const SESSION_VERSION = 2
@@ -331,6 +330,7 @@ function App() {
   const [apiReload, setApiReload] = useState(0)
   const [apiError, setApiError] = useState('')
   const [fastForward, setFastForward] = useState(() => readStorage(FAST_FORWARD_KEY, false))
+  const [soundMuted, setSoundMuted] = useState(() => readStorage(ELEVATOR_SOUND_MUTED_KEY, false))
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [howOpen, setHowOpen] = useState(false)
   const [chartOpen, setChartOpen] = useState(false)
@@ -351,6 +351,11 @@ function App() {
   useEffect(() => {
     writeStorage(FAST_FORWARD_KEY, fastForward)
   }, [fastForward])
+
+  useEffect(() => {
+    writeStorage(ELEVATOR_SOUND_MUTED_KEY, soundMuted)
+    setElevatorSoundMuted(soundMuted)
+  }, [soundMuted])
 
   useEffect(() => {
     writeStorage(PLAYERS_STORAGE_KEY, players)
@@ -566,10 +571,6 @@ function App() {
     setApiReload((value) => value + 1)
   }
 
-  const activeMarket = session?.market || market
-  const minute = session?.minute || 0
-  const currentHolding = session?.holdings[selectedTicker] || { shares: 0, averagePrice: 0 }
-  const currentPrice = activeMarket.stocks[selectedTicker].prices[minute]
   const portfolio = session ? portfolioValue(session.cash, session.holdings, session.market, session.minute) : STARTING_BALANCE
   const returnPercent = ((portfolio / STARTING_BALANCE) - 1) * 100
   const floor = Math.round((portfolio - STARTING_BALANCE) / 10)
@@ -594,7 +595,25 @@ function App() {
 
   return (
     <main className={`wally-app${session ? '' : ' wally-app-landing'}${isEntering ? ' wally-app-entering' : ''}`}>
-      {session ? <ElevatorWorld portfolioValue={portfolio} player={currentPlayer || profile} players={currentPlayers} /> : <PixelSkylineBg isEntering={isEntering} />}
+      {session ? (
+        <ElevatorWorld
+          portfolioValue={portfolio}
+          player={currentPlayer || profile}
+          players={currentPlayers}
+          session={session}
+          selectedTicker={selectedTicker}
+          chartOpen={chartOpen}
+          onSelectStock={toggleStockChart}
+          onCloseChart={() => setChartOpen(false)}
+          onBuy={buyStock}
+          onSell={sellStock}
+          dailyNumber={puzzleNumber}
+          onReturnToSkyline={() => {
+            setChartOpen(false)
+            setSession(null)
+          }}
+        />
+      ) : <PixelSkylineBg isEntering={isEntering} />}
       <Header
         dateLabel={formatLongDate(today).toUpperCase()}
         puzzleNumber={puzzleNumber}
@@ -605,6 +624,8 @@ function App() {
         onEditCharacter={() => setCreatorOpen(true)}
         onSettings={() => { setApiDraft(apiKey); setSettingsOpen(true) }}
         onHelp={() => setHowOpen(true)}
+        onToggleSound={() => setSoundMuted((muted) => !muted)}
+        soundMuted={soundMuted}
         landing={!session}
       />
 
@@ -633,47 +654,7 @@ function App() {
       )}
       {(isEntering || handoffActive) && <div className="tower-dive-overlay" aria-hidden="true" />}
 
-      {session && (
-        <>
-          <NewsTicker session={session} />
-          <section className="trading-dock-wrap" aria-label="Trading dock">
-            {chartOpen && <div className="stock-chart-drawer">
-              <button className="drawer-close" onClick={() => setChartOpen(false)} aria-label="Collapse chart">×</button>
-              <StockChart stock={activeMarket.stocks[selectedTicker]} minute={minute} shares={currentHolding.shares} averagePrice={currentHolding.averagePrice} trades={session.trades || []} />
-            </div>}
-            <div className="trading-dock">
-              <div className="dock-title-row"><span>YOUR DAILY STOCKS</span><div>{session.finished ? <b>MARKET CLOSED</b> : <b>{fastForward ? 'DEMO · 15 SEC' : 'FULL DAY · 2 MIN'}</b>}</div></div>
-              <Watchlist
-                stocks={session.market.tickers}
-                market={session.market}
-                minute={session.minute}
-                selected={selectedTicker}
-                holdings={session.holdings}
-                onSelect={toggleStockChart}
-              />
-              <ControlDeck
-                ticker={selectedTicker}
-                price={currentPrice}
-                cash={session.cash}
-                shares={currentHolding.shares}
-                averagePrice={currentHolding.averagePrice}
-                onBuy={buyStock}
-                onSell={sellStock}
-                disabled={session.finished}
-              />
-              <div className="dock-footer">
-                <span>SIMULATED PRICES · NO REAL MONEY</span>
-                <div>
-                  <button onClick={() => setHowOpen(true)}>How to play</button>
-                  {session.finished && <button onClick={() => setSession((current) => ({ ...current, showResults: true }))}>Watch day replay</button>}
-                  {session.finished && <button onClick={() => setSession(null)}>Lobby</button>}
-                  {!session.finished && <button onClick={() => setSession((current) => advanceSession(current, SESSION_MINUTES - 1, profile))}>Ride to close ↗</button>}
-                </div>
-              </div>
-            </div>
-          </section>
-        </>
-      )}
+      {session && !session.finished && <NewsTicker session={session} />}
 
       {howOpen && <HowToPlayModal onClose={() => setHowOpen(false)} />}
       {creatorOpen && <CharacterModal
@@ -695,7 +676,6 @@ function App() {
         fastForward={fastForward}
         onFastForward={updateFastForward}
       />}
-      {session?.finished && session.showResults && <ResultsModal result={session.result} dailyNumber={puzzleNumber} onClose={() => setSession((current) => ({ ...current, showResults: false }))} />}
       {!session && dailyResult && showSavedResult && <ResultsModal result={dailyResult} dailyNumber={puzzleNumber} onClose={() => setShowSavedResult(false)} />}
     </main>
   )

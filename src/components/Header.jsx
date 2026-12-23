@@ -2,7 +2,7 @@ function money(value) {
   return `$${value.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`
 }
 
-export default function Header({ dateLabel, puzzleNumber, portfolioValue, returnPercent, floorLabel, clock, onSettings, onEditCharacter, onHelp, landing = false }) {
+export default function Header({ dateLabel, puzzleNumber, portfolioValue, returnPercent, floorLabel, clock, onSettings, onEditCharacter, onHelp, onToggleSound, soundMuted = false, landing = false }) {
   if (landing) {
     return (
       <header className="wally-landing-corner">
@@ -27,6 +27,7 @@ export default function Header({ dateLabel, puzzleNumber, portfolioValue, return
       <div className="wally-header-actions">
         {onHelp && <button className="wally-icon-button help-button" aria-label="How to play" title="How to play" onClick={onHelp}>?</button>}
         {onEditCharacter && <button className="wally-edit-button" onClick={onEditCharacter} title="Edit character"><span>✎</span><b>Edit</b></button>}
+        {onToggleSound && <button className="wally-icon-button sound-button" aria-label={soundMuted ? 'Unmute elevator sounds' : 'Mute elevator sounds'} title={soundMuted ? 'Unmute elevator sounds' : 'Mute elevator sounds'} onClick={onToggleSound}>{soundMuted ? '♪̸' : '♪'}</button>}
         {onSettings && <button className="wally-icon-button" aria-label="Settings" title="Settings" onClick={onSettings}>⚙</button>}
       </div>
     </header>

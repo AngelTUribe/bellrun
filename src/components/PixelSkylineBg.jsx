@@ -24,7 +24,11 @@ export default function PixelSkylineBg({ isEntering = false }) {
       <div className={`skyline-camera${isEntering ? ' is-entering' : ''}`}>
         {layers.map(({ name, image }) => (
           <div className={`pixel-skyline-layer ${name}`} key={name}>
-            <img src={image} alt="" draggable="false" />
+            <div className="skyline-pan-layer">
+              <div className="skyline-scale-layer">
+                <img src={image} alt="" draggable="false" />
+              </div>
+            </div>
           </div>
         ))}
       </div>

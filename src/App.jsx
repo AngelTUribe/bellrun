@@ -456,13 +456,13 @@ function App() {
       startDailyRef.current?.()
       setIsEntering(false)
       setHandoffActive(true)
-    }, 2000)
+    }, 2550)
     return () => window.clearTimeout(timer)
   }, [isEntering])
 
   useEffect(() => {
     if (!handoffActive) return undefined
-    const timer = window.setTimeout(() => setHandoffActive(false), 400)
+    const timer = window.setTimeout(() => setHandoffActive(false), 450)
     return () => window.clearTimeout(timer)
   }, [handoffActive])
 

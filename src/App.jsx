@@ -148,6 +148,7 @@ function restoreSession(dateKey, market, profile) {
     market: marketIsValid ? savedMarket : market,
     player: saved.session.player || profile,
     trades: Array.isArray(saved.session.trades) ? saved.session.trades : [],
+    tradingLocked: Boolean(saved.session.tradingLocked),
   }
   if (restoredSession.finished && !Array.isArray(restoredSession.result?.players)) {
     restoredSession.result = makeResult(
@@ -217,6 +218,7 @@ function makeSession(market, fastForward, player) {
     player,
     history: [{ minute: 0, portfolio: STARTING_BALANCE, benchmark: STARTING_BALANCE }],
     finished: false,
+    tradingLocked: false,
     showResults: false,
     result: null,
   }
@@ -263,6 +265,7 @@ function advanceSession(session, targetMinute, playerProfile) {
     minute,
     history,
     finished,
+    tradingLocked: session.tradingLocked || finished,
     cash: finished ? finalBalance : session.cash,
     holdings: finished
       ? Object.fromEntries(session.market.tickers.map((ticker) => [ticker.symbol, { shares: 0, averagePrice: 0 }]))
@@ -411,6 +414,7 @@ function App() {
       player: session.player || profile,
       history: session.history,
       finished: session.finished,
+      tradingLocked: session.tradingLocked,
       showResults: session.showResults,
       result: session.result,
     }
@@ -498,22 +502,92 @@ function App() {
     }
   }
 
-  function buyStock(fraction) {
+  function allocateStock(symbol, targetValue) {
     setSession((current) => {
-      if (!current || current.finished || current.cash <= 0) return current
-      const price = current.market.stocks[selectedTicker].prices[current.minute]
-      const spend = current.cash * fraction
-      const boughtShares = spend / price
-      const holding = current.holdings[selectedTicker]
-      const shares = holding.shares + boughtShares
-      const averagePrice = (holding.shares * holding.averagePrice + spend) / shares
-      const trade = { ticker: selectedTicker, action: 'buy', minute: current.minute, price, shares: boughtShares, averagePrice }
+      if (!current || current.finished || current.tradingLocked) return current
+      const price = current.market.stocks[symbol]?.prices[current.minute]
+      const holding = current.holdings[symbol]
+      if (!price || !holding) return current
+
+      const currentValue = holding.shares * price
+      const desiredValue = Math.max(0, Math.min(targetValue, current.cash + currentValue))
+      const difference = desiredValue - currentValue
+      if (Math.abs(difference) < 1) return current
+
+      let nextCash
+      let nextHolding
+      let trade
+      if (difference > 0) {
+        const spend = Math.min(difference, current.cash)
+        if (spend < 1) return current
+        const boughtShares = spend / price
+        const shares = holding.shares + boughtShares
+        const averagePrice = (holding.shares * holding.averagePrice + spend) / shares
+        nextCash = Math.max(0, current.cash - spend)
+        nextHolding = { shares, averagePrice }
+        trade = { ticker: symbol, action: 'buy', minute: current.minute, price, shares: boughtShares, averagePrice }
+      } else {
+        const sharesSold = Math.min(holding.shares, -difference / price)
+        const shares = Math.max(0, holding.shares - sharesSold)
+        nextCash = current.cash + sharesSold * price
+        nextHolding = { shares, averagePrice: shares ? holding.averagePrice : 0 }
+        trade = { ticker: symbol, action: 'sell', minute: current.minute, price, shares: sharesSold, averagePrice: holding.averagePrice }
+      }
+
       return {
         ...current,
-        cash: Math.max(0, current.cash - spend),
-        holdings: { ...current.holdings, [selectedTicker]: { shares, averagePrice } },
+        cash: nextCash,
+        holdings: { ...current.holdings, [symbol]: nextHolding },
         tradesUsed: current.tradesUsed + 1,
         trades: [...current.trades, trade],
+      }
+    })
+  }
+
+  function allocateEvenly() {
+    setSession((current) => {
+      if (!current || current.finished || current.tradingLocked) return current
+      const symbols = current.market.tickers.map((ticker) => ticker.symbol)
+      const prices = Object.fromEntries(symbols.map((symbol) => [symbol, current.market.stocks[symbol].prices[current.minute]]))
+      const totalValue = portfolioValue(current.cash, current.holdings, current.market, current.minute)
+      const targetPerStock = totalValue / symbols.length
+      let cash = current.cash
+      const holdings = { ...current.holdings }
+      const trades = [...current.trades]
+
+      for (const symbol of symbols) {
+        const holding = holdings[symbol]
+        const price = prices[symbol]
+        const value = holding.shares * price
+        if (value <= targetPerStock) continue
+        const sharesSold = (value - targetPerStock) / price
+        const shares = Math.max(0, holding.shares - sharesSold)
+        cash += sharesSold * price
+        holdings[symbol] = { shares, averagePrice: shares ? holding.averagePrice : 0 }
+        trades.push({ ticker: symbol, action: 'sell', minute: current.minute, price, shares: sharesSold, averagePrice: holding.averagePrice })
+      }
+
+      for (const symbol of symbols) {
+        const holding = holdings[symbol]
+        const price = prices[symbol]
+        const shortfall = targetPerStock - holding.shares * price
+        const spend = Math.min(shortfall, cash)
+        if (spend < 1) continue
+        const boughtShares = spend / price
+        const shares = holding.shares + boughtShares
+        const averagePrice = (holding.shares * holding.averagePrice + spend) / shares
+        cash = Math.max(0, cash - spend)
+        holdings[symbol] = { shares, averagePrice }
+        trades.push({ ticker: symbol, action: 'buy', minute: current.minute, price, shares: boughtShares, averagePrice })
+      }
+
+      if (trades.length === current.trades.length) return current
+      return {
+        ...current,
+        cash,
+        holdings,
+        tradesUsed: current.tradesUsed + trades.length - current.trades.length,
+        trades,
       }
     })
   }
@@ -521,7 +595,7 @@ function App() {
   function sellStock(fraction) {
     setSession((current) => {
       const holding = current?.holdings[selectedTicker]
-      if (!current || current.finished || !holding?.shares) return current
+      if (!current || current.finished || current.tradingLocked || !holding?.shares) return current
       const sharesSold = holding.shares * fraction
       const price = current.market.stocks[selectedTicker].prices[current.minute]
       const shares = Math.max(0, holding.shares - sharesSold)
@@ -537,6 +611,14 @@ function App() {
         trades: [...current.trades, trade],
       }
     })
+  }
+
+  function lockTrades() {
+    setSession((current) => (
+      !current || current.finished || current.tradingLocked
+        ? current
+        : { ...current, tradingLocked: true }
+    ))
   }
 
   function updateFastForward(value) {
@@ -605,8 +687,11 @@ function App() {
           chartOpen={chartOpen}
           onSelectStock={toggleStockChart}
           onCloseChart={() => setChartOpen(false)}
-          onBuy={buyStock}
+          onAllocate={allocateStock}
+          onEvenSplit={allocateEvenly}
           onSell={sellStock}
+          onLockTrades={lockTrades}
+          onSelectChartTicker={setSelectedTicker}
           dailyNumber={puzzleNumber}
           onReturnToSkyline={() => {
             setChartOpen(false)

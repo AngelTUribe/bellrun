@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
-import PixelAvatar from './PixelAvatar.jsx'
+import CharacterAvatar from './CharacterAvatar.jsx'
 import { DEFAULT_AVATAR } from '../utils/avatar.js'
 import { SESSION_MINUTES, STARTING_BALANCE, marketTime } from '../utils/marketData.js'
 
 const CHART = { left: 58, right: 620, top: 28, bottom: 210, width: 800, height: 270 }
-const PLAYER_COLORS = ['#38ef7d', '#ffd166', '#72c7f1', '#ff7a91', '#c4a0ff']
+const PLAYER_COLORS = ['#34c77b', '#d4a955', '#5a9e91', '#e05252', '#708a9a']
 
 function formatCurrency(value) {
   return `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
@@ -38,7 +38,7 @@ function MoneyChart({ players, benchmarkHistory, progress }) {
   const series = useMemo(() => players.map((player, index) => ({
     ...player,
     values: makeDenseHistory(player.equityHistory),
-    color: player.currentReturn < 0 ? '#ff4d6d' : PLAYER_COLORS[index % PLAYER_COLORS.length],
+    color: player.currentReturn < 0 ? '#e05252' : PLAYER_COLORS[index % PLAYER_COLORS.length],
   })), [players])
   const benchmark = useMemo(() => Array.isArray(benchmarkHistory) ? benchmarkHistory : Array(SESSION_MINUTES).fill(STARTING_BALANCE), [benchmarkHistory])
   const allValues = [...series.flatMap((player) => player.values), ...benchmark]
@@ -80,7 +80,7 @@ function MoneyChart({ players, benchmarkHistory, progress }) {
         const top = y(value) / CHART.height * 100
         return (
           <div className="money-avatar" key={player.id} style={{ left: `${x}%`, top: `${top}%` }} title={`${player.name}: ${formatCurrency(value)}`}>
-            <span className="money-avatar-face"><PixelAvatar avatarConfig={player.avatarConfig || DEFAULT_AVATAR} size={34} /></span>
+            <span className="money-avatar-face"><CharacterAvatar avatarConfig={player.avatarConfig || DEFAULT_AVATAR} expression={player.currentReturn >= 3 ? 'ecstatic' : player.currentReturn < 0 ? 'sad' : 'happy'} size={34} decorative /></span>
           </div>
         )
       })}

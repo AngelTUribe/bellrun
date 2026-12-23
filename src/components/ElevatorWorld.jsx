@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import ControlDeck from './ControlDeck.jsx'
 import ElevatorSummary from './ElevatorSummary.jsx'
-import PixelAvatar from './PixelAvatar.jsx'
-import StockChart from './StockChart.jsx'
+import CharacterAvatar from './CharacterAvatar.jsx'
+import PortfolioChart from './PortfolioChart.jsx'
 import Watchlist from './Watchlist.jsx'
 import { playFloorDing, playMarketCloseDing } from '../utils/elevatorSound.js'
 
@@ -18,6 +18,15 @@ function floorLabel(floor) {
   return floor < 0 ? `B${Math.abs(floor)}` : `FL ${floor}`
 }
 
+function performanceExpression(floor, direction, portfolioValue) {
+  const profit = portfolioValue - 10000
+  if (floor >= 3 || profit >= 500) return 'ecstatic'
+  if (floor <= -3 || profit <= -500) return 'sad'
+  if (direction > 0 || profit > 0) return 'happy'
+  if (direction < 0 || profit < 0) return 'worried'
+  return 'neutral'
+}
+
 export default function ElevatorWorld({
   portfolioValue = 10000,
   player,
@@ -27,8 +36,11 @@ export default function ElevatorWorld({
   chartOpen,
   onSelectStock,
   onCloseChart,
-  onBuy,
+  onAllocate,
+  onEvenSplit,
   onSell,
+  onLockTrades,
+  onSelectChartTicker,
   onReturnToSkyline,
   dailyNumber,
 }) {
@@ -100,6 +112,7 @@ export default function ElevatorWorld({
   }, [session?.finished, session?.result])
 
   const otherPlayers = players.filter((entry) => entry.id !== player?.id)
+  const avatarExpression = performanceExpression(displayFloor, direction, portfolioValue)
   const market = session?.market
   const ticker = market?.stocks?.[selectedTicker]
   const currentHolding = session?.holdings?.[selectedTicker] || { shares: 0, averagePrice: 0 }
@@ -114,8 +127,9 @@ export default function ElevatorWorld({
             <img className={`elevator-door elevator-door-left${arriving ? ' door-open' : ''}`} src={`${ASSET_BASE}door-left.png`} alt="" draggable="false" />
             <img className={`elevator-door elevator-door-right${arriving ? ' door-open' : ''}`} src={`${ASSET_BASE}door-right.png`} alt="" draggable="false" />
             {player && (
-              <div className="elevator-passenger" aria-hidden="true">
-                <PixelAvatar avatarConfig={player.avatarConfig} size={120} />
+              <div className={`elevator-passenger mood-${avatarExpression}`} role="img" aria-label={`${player.name}, ${avatarExpression}`} title={`${player.name} is ${avatarExpression}`}>
+                <CharacterAvatar avatarConfig={player.avatarConfig} expression={avatarExpression} size={128} decorative />
+                <span className="elevator-mood-caption">{avatarExpression}</span>
               </div>
             )}
             <img className="elevator-background-art" src={`${ASSET_BASE}elevator-bg.png`} alt="" draggable="false" />
@@ -133,7 +147,7 @@ export default function ElevatorWorld({
             const markerFloor = Math.round((entry.currentReturn || 0) * 10)
             return (
               <div className="elevator-real-player" key={entry.id} title={`${entry.name} · ${floorLabel(markerFloor)}`}>
-                <PixelAvatar avatarConfig={entry.avatarConfig} size={32} />
+                <CharacterAvatar avatarConfig={entry.avatarConfig} expression={performanceExpression(markerFloor, 0, 10000 + (entry.currentReturn || 0) * 100)} size={36} decorative />
                 <span>{floorLabel(markerFloor)}</span>
               </div>
             )
@@ -148,29 +162,30 @@ export default function ElevatorWorld({
                 minute={session.minute}
                 selected={selectedTicker}
                 holdings={session.holdings}
+                cash={session.cash}
+                locked={session.tradingLocked || session.finished}
                 onSelect={onSelectStock}
+                onAllocate={onAllocate}
+                onEvenSplit={onEvenSplit}
               />
               {chartOpen && ticker && (
                 <div className="elevator-chart-drawer">
                   <button type="button" className="elevator-chart-close" onClick={onCloseChart} aria-label="Close price chart">×</button>
-                  <StockChart
-                    stock={ticker}
-                    minute={session.minute}
-                    shares={currentHolding.shares}
-                    averagePrice={currentHolding.averagePrice}
-                    trades={session.trades || []}
-                  />
+                  <PortfolioChart session={session} selectedTicker={selectedTicker} onSelectTicker={onSelectChartTicker} />
                 </div>
               )}
               <ControlDeck
                 ticker={selectedTicker}
                 price={currentPrice}
                 cash={session.cash}
+                portfolioValue={portfolioValue}
                 shares={currentHolding.shares}
                 averagePrice={currentHolding.averagePrice}
-                onBuy={onBuy}
-                onSell={onSell}
+                locked={session.tradingLocked || session.finished}
                 disabled={session.finished}
+                onAllocate={onAllocate}
+                onSell={onSell}
+                onLockTrades={onLockTrades}
               />
             </section>
           )}

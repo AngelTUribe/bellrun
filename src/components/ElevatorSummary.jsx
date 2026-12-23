@@ -39,7 +39,7 @@ export default function ElevatorSummary({ result, dailyNumber, onReturnToSkyline
   const finalFloor = Math.round((result.finalBalance - STARTING_BALANCE) / 10)
   const peakFloor = Math.round((peakValue - STARTING_BALANCE) / 10)
   const profit = result.finalBalance - STARTING_BALANCE
-  const color = profit >= 0 ? '#38ef7d' : '#ff4d6d'
+  const color = profit >= 0 ? '#34c77b' : '#e05252'
   const stockRows = (result.tickers || []).map((ticker) => {
     const first = ticker.prices[0]
     const last = ticker.prices[SESSION_MINUTES - 1] ?? ticker.prices[ticker.prices.length - 1]

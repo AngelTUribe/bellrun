@@ -1,6 +1,6 @@
-const SPECIES = ['human', 'cat', 'frog', 'bear', 'bunny', 'dog']
-const SKIN_COLORS = ['#f0bd83', '#d98f63', '#b86d4d', '#f3d9ae', '#a8d59a', '#d9a8d6', '#9ec8df', '#c4c6d6']
-const OUTFIT_COLORS = ['#3b5f9a', '#634a87', '#258058', '#a84258', '#d17936', '#4b536d', '#d2a937', '#e4e6ed']
+const SPECIES = ['cat', 'bunny', 'bear', 'frog', 'fox', 'dog', 'cow', 'axolotl', 'human']
+const SKIN_COLORS = ['#e9b982', '#d98f63', '#b86d4d', '#f2eadc', '#8fc8a6', '#e8a1ad', '#e99b72', '#91c8d1', '#c4c6d6']
+const OUTFIT_COLORS = ['#5a9e91', '#1b222c', '#d4a955', '#a84258', '#d17936', '#4b536d', '#34a76e', '#e4e6ed']
 
 export const DEFAULT_AVATAR = {
   species: 'cat',
@@ -16,4 +16,12 @@ export const AVATAR_OPTIONS = {
   skinColors: SKIN_COLORS,
   outfitColors: OUTFIT_COLORS,
   hairStyles: ['short', 'curly', 'long', 'ponytail'],
+  accessories: [
+    ['suit', 'Brass-button suit'],
+    ['hoodie', 'Market hoodie'],
+    ['crown', 'Gold crown'],
+    ['tophat', 'Top hat'],
+    ['headband', 'Headband'],
+    ['coffee', 'Coffee mug'],
+  ],
 }

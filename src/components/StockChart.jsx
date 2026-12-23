@@ -23,7 +23,7 @@ export default function StockChart({ stock, minute, shares, averagePrice, trades
   const path = prices.map((price, index) => `${index ? 'L' : 'M'}${x(index).toFixed(1)},${y(price).toFixed(1)}`).join(' ')
   const area = `${path} L${x(prices.length - 1)},${plot.bottom} L${plot.left},${plot.bottom} Z`
   const samples = [0, 1, 2, 3].map((step) => max - (max - min) * step / 3)
-  const color = change >= 0 ? '#38ef7d' : '#ff4d6d'
+  const color = change >= 0 ? '#34c77b' : '#e05252'
   const positionValue = shares * currentPrice
   const gain = shares * (currentPrice - (averagePrice || currentPrice))
   const gainPercent = averagePrice ? ((currentPrice / averagePrice) - 1) * 100 : 0
@@ -47,7 +47,7 @@ export default function StockChart({ stock, minute, shares, averagePrice, trades
           {samples.map((price, index) => <g key={index}><line x1={plot.left} x2={plot.right} y1={y(price)} y2={y(price)} className="chart-gridline" /><text x="40" y={y(price) + 4} textAnchor="end" className="axis-label">{money(price)}</text></g>)}
           <path d={area} fill={color} fillOpacity=".08" />
           {chartAverage > 0 && <g><line x1={plot.left} x2={plot.right} y1={y(chartAverage)} y2={y(chartAverage)} className="average-line" /><rect x={plot.right - 91} y={y(chartAverage) - 16} width="91" height="14" fill="#212641" /><text x={plot.right - 5} y={y(chartAverage) - 6} textAnchor="end" className="average-label">AVG {money(chartAverage)}</text></g>}
-          <path d={path} fill="none" stroke={color} strokeWidth="3" strokeLinejoin="miter" strokeLinecap="square" />
+          <path d={path} fill="none" stroke={color} strokeWidth="4" strokeLinejoin="miter" strokeLinecap="square" />
           {stockTrades.filter((trade) => trade.minute <= minute).map((trade, index) => (
             <g key={`${trade.action}-${trade.minute}-${index}`} className={trade.action === 'buy' ? 'buy-marker' : 'sell-marker'}>
               <circle cx={x(trade.minute)} cy={y(trade.price)} r="5" />

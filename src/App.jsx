@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import AuthModal from './components/AuthModal.jsx'
 import ElevatorWorld from './components/ElevatorWorld.jsx'
 import GroupStandings from './components/GroupStandings.jsx'
@@ -23,6 +23,7 @@ import {
   STARTING_BALANCE,
 } from './utils/marketData.js'
 import { setElevatorSoundMuted } from './utils/elevatorSound.js'
+import { hasCompletedQuickRun, makeRunTimeline } from './utils/groupRace.js'
 import { easternDateKey, marketClockState, previousTradingDate } from './utils/marketClock.js'
 import './App.css'
 
@@ -142,6 +143,21 @@ function makeResult(session, finalBalance, history) {
       symbol: ticker.symbol,
       prices: session.market.stocks[ticker.symbol].prices,
     })),
+  }
+}
+
+function makeDailyRun(session, userId) {
+  const value = portfolioValue(session.cash, session.holdings, session.market, session.minute)
+  return {
+    user_id: userId,
+    mode: session.mode,
+    trade_date: session.tradeDate,
+    allocations: { holdings: session.holdings, cash: session.cash, trading_locked: session.tradingLocked },
+    current_value: value,
+    current_floor: Math.round((value - STARTING_BALANCE) / 10),
+    pnl_percent: ((value / STARTING_BALANCE) - 1) * 100,
+    timeline: makeRunTimeline(session.history),
+    updated_at: new Date().toISOString(),
   }
 }
 
@@ -276,6 +292,7 @@ function App() {
   const [howOpen, setHowOpen] = useState(false)
   const [chartOpen, setChartOpen] = useState(false)
   const [displayName, setDisplayName] = useState(initialDisplayName)
+  const [nameEditing, setNameEditing] = useState(false)
   const [authUser, setAuthUser] = useState(null)
   const [authReady, setAuthReady] = useState(() => !supabase)
   const [authOpen, setAuthOpen] = useState(false)
@@ -290,6 +307,7 @@ function App() {
   const [nameRequired, setNameRequired] = useState(false)
   const [session, setSession] = useState(() => restoreSession(initialMode, initialDate, initialMarket, initialPlayer))
   const [selectedTicker, setSelectedTicker] = useState(initialMarket.tickers[0].symbol)
+  const sessionRef = useRef(session)
   const activeGroup = groups.find((group) => group.id === activeGroupId)
   const marketState = marketClockState(today)
   const hasSession = Boolean(session)
@@ -304,6 +322,16 @@ function App() {
   const liveSessionTickers = session?.market?.tickers
   const sessionPlayer = session?.player
   const sessionHistory = session?.history
+  const groupMode = sessionMode || mode
+  const groupTradeDate = session?.tradeDate || (mode === 'quick' ? quickTradeDate : dateKey)
+  const groupPollInterval = groupMode === 'quick' ? 5000 : 30000
+  const markerRows = groupMode === 'quick'
+    ? standingRows.filter(hasCompletedQuickRun)
+    : standingRows
+
+  useEffect(() => {
+    sessionRef.current = session
+  }, [session])
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 5000)
@@ -491,25 +519,47 @@ function App() {
   }, [session])
 
   useEffect(() => {
-    if (session?.mode !== 'live' || !session || !authUser || !supabase) return undefined
-    const value = portfolioValue(session.cash, session.holdings, session.market, session.minute)
-    const pnlPercent = ((value / STARTING_BALANCE) - 1) * 100
-    const timer = window.setTimeout(() => {
-      upsertDailyRun({
-        user_id: authUser.id,
-        mode: 'live',
-        trade_date: session.tradeDate,
-        allocations: { holdings: session.holdings, cash: session.cash, trading_locked: session.tradingLocked },
-        current_value: value,
-        current_floor: Math.round((value - STARTING_BALANCE) / 10),
-        pnl_percent: pnlPercent,
-      }).catch((error) => {
-        console.error('Unable to sync this live market run to the group.', error)
-        setGroupError(error.message || 'Could not sync your live group position.')
-      })
-    }, 900)
-    return () => window.clearTimeout(timer)
-  }, [session, authUser])
+    if (!sessionMode || !authUser || !supabase) return undefined
+
+    let active = true
+    const syncRun = async () => {
+      const latestSession = sessionRef.current
+      if (!latestSession) return
+      await upsertDailyRun(makeDailyRun(latestSession, authUser.id))
+      if (active && activeGroupId && (latestSession.mode === 'quick' || latestSession.finished)) {
+        const rows = await loadGroupStandings(activeGroupId, latestSession.tradeDate, latestSession.mode)
+        if (active) setStandingRows(rows)
+      }
+    }
+    const handleError = (error) => {
+      if (!active) return
+      console.error(`Unable to sync this ${sessionMode} run to the group.`, error)
+      setGroupError(error.message || `Could not sync your ${sessionMode} run.`)
+    }
+
+    if (sessionMode === 'live') {
+      if (sessionFinished) {
+        syncRun().catch(handleError)
+        return () => { active = false }
+      }
+      const timer = window.setInterval(() => { syncRun().catch(handleError) }, 900)
+      return () => {
+        active = false
+        window.clearInterval(timer)
+      }
+    }
+
+    if (sessionFinished) {
+      syncRun().catch(handleError)
+      return () => { active = false }
+    }
+
+    const timer = window.setInterval(() => { syncRun().catch(handleError) }, 5000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [authUser, activeGroupId, sessionMode, sessionStartedAt, sessionFinished])
 
   useEffect(() => {
     if (!authReady || !authUser || !supabase) return undefined
@@ -573,10 +623,10 @@ function App() {
   }, [authReady, authUser])
 
   useEffect(() => {
-    if (!authUser || !activeGroupId || mode !== 'live' || hasSession || !supabase) return undefined
+    if (!authUser || !activeGroupId || !supabase) return undefined
     let active = true
     const refresh = () => {
-      loadGroupStandings(activeGroupId, dateKey).then((rows) => {
+      loadGroupStandings(activeGroupId, groupTradeDate, groupMode).then((rows) => {
         if (!active) return
         setStandingRows(rows)
         setGroupError('')
@@ -587,12 +637,12 @@ function App() {
       })
     }
     refresh()
-    const timer = window.setInterval(refresh, 30000)
+    const timer = window.setInterval(refresh, groupPollInterval)
     return () => {
       active = false
       window.clearInterval(timer)
     }
-  }, [authUser, activeGroupId, mode, hasSession, dateKey])
+  }, [authUser, activeGroupId, groupMode, groupTradeDate, groupPollInterval])
 
   useEffect(() => {
     if (!handoffActive) return undefined
@@ -752,57 +802,31 @@ function App() {
     })
   }
 
-  function allocateEvenly() {
+  function sellStock(symbol, fraction) {
     setSession((current) => {
       if (!current || current.finished || current.tradingLocked) return current
-      const symbols = current.market.tickers.map(({ symbol }) => symbol)
-      const prices = Object.fromEntries(symbols.map((symbol) => [symbol, current.market.stocks[symbol].prices[current.minute]]))
-      const total = portfolioValue(current.cash, current.holdings, current.market, current.minute)
-      const target = total / symbols.length
-      const holdings = { ...current.holdings }
-      let cash = current.cash
-      const trades = [...current.trades]
-      for (const symbol of symbols) {
-        const holding = holdings[symbol]
-        const price = prices[symbol]
-        const value = holding.shares * price
-        if (value <= target) continue
-        const sold = (value - target) / price
-        const shares = Math.max(0, holding.shares - sold)
-        cash += sold * price
-        holdings[symbol] = { shares, averagePrice: shares ? holding.averagePrice : 0 }
-        trades.push({ ticker: symbol, action: 'sell', minute: current.minute, price, shares: sold, averagePrice: holding.averagePrice })
-      }
-      for (const symbol of symbols) {
-        const holding = holdings[symbol]
-        const price = prices[symbol]
-        const spend = Math.min(target - holding.shares * price, cash)
-        if (spend < 1) continue
-        const bought = spend / price
-        const shares = holding.shares + bought
-        cash = Math.max(0, cash - spend)
-        holdings[symbol] = { shares, averagePrice: (holding.shares * holding.averagePrice + spend) / shares }
-        trades.push({ ticker: symbol, action: 'buy', minute: current.minute, price, shares: bought, averagePrice: holdings[symbol].averagePrice })
-      }
-      if (trades.length === current.trades.length) return current
-      return { ...current, cash, holdings, trades, tradesUsed: current.tradesUsed + trades.length - current.trades.length }
-    })
-  }
-
-  function sellStock(fraction) {
-    setSession((current) => {
-      const holding = current?.holdings[selectedTicker]
-      if (!current || current.finished || current.tradingLocked || !holding?.shares) return current
-      const price = current.market.stocks[selectedTicker].prices[current.minute]
-      const sold = holding.shares * fraction
+      const price = current.market.stocks[symbol]?.prices[current.minute]
+      const holding = current.holdings[symbol]
+      if (!price || !holding?.shares) return current
+      const sold = holding.shares * Math.max(0, Math.min(1, fraction))
+      if (sold < 0.000001) return current
       const shares = Math.max(0, holding.shares - sold)
-      const trade = { ticker: selectedTicker, action: 'sell', minute: current.minute, price, shares: sold, averagePrice: holding.averagePrice }
       return {
         ...current,
         cash: current.cash + sold * price,
-        holdings: { ...current.holdings, [selectedTicker]: { shares, averagePrice: shares ? holding.averagePrice : 0 } },
-        trades: [...current.trades, trade],
+        holdings: {
+          ...current.holdings,
+          [symbol]: { shares, averagePrice: shares ? holding.averagePrice : 0 },
+        },
         tradesUsed: current.tradesUsed + 1,
+        trades: [...current.trades, {
+          ticker: symbol,
+          action: 'sell',
+          minute: current.minute,
+          price,
+          shares: sold,
+          averagePrice: holding.averagePrice,
+        }],
       }
     })
   }
@@ -812,6 +836,11 @@ function App() {
   }
 
   function toggleStockChart(symbol) {
+    if (window.matchMedia('(max-width: 899px)').matches) {
+      setSelectedTicker(symbol)
+      setChartOpen(false)
+      return
+    }
     if (selectedTicker === symbol && chartOpen) {
       setChartOpen(false)
       return
@@ -848,11 +877,13 @@ function App() {
           onSelectStock={toggleStockChart}
           onCloseChart={() => setChartOpen(false)}
           onAllocate={allocateStock}
-          onEvenSplit={allocateEvenly}
           onSell={sellStock}
           onLockTrades={lockTrades}
           onSelectChartTicker={setSelectedTicker}
           dailyNumber={puzzleNumber}
+          groupName={authUser ? activeGroup?.name || '' : ''}
+          groupRows={standingRows}
+          userId={authUser?.id || ''}
           onReturnToSkyline={() => { setChartOpen(false); setSession(null) }}
         />
       ) : <PixelSkylineBg isEntering={isEntering} />}
@@ -876,14 +907,52 @@ function App() {
 
       {!session && (
         <>
+          <nav className="landing-account-actions" aria-label="Groups and account">
+            <button
+              type="button"
+              className="landing-nav-button landing-groups-button"
+              onClick={openGroups}
+              title={activeGroup ? `Active group: ${activeGroup.name}` : 'Open groups'}
+              aria-label={activeGroup ? `Groups, active group ${activeGroup.name}` : 'Groups'}
+            >
+              GROUPS <small>{activeGroup ? 'ACTIVE' : groups.length ? 'SELECT' : '+'}</small>
+            </button>
+            {authUser ? (
+              <>
+                <button type="button" className="landing-account-name" onClick={() => setNameEditing(true)} title="Edit display name">@{playerName}</button>
+                <button type="button" className="landing-nav-button" onClick={handleSignOut}>SIGN OUT</button>
+              </>
+            ) : (
+              <>
+                {displayName.trim() && !nameEditing && (
+                  <button type="button" className="landing-account-name" onClick={() => setNameEditing(true)} title="Edit display name">@{displayName}</button>
+                )}
+                <button type="button" className="landing-nav-button" onClick={() => {
+                  setAuthNotice('Sign in to create or join a group. Solo play is always available as a guest.')
+                  setAuthOpen(true)
+                }}>SIGN IN</button>
+              </>
+            )}
+            {nameEditing && (
+              <form className="landing-name-editor" onSubmit={(event) => { event.preventDefault(); setNameEditing(false) }}>
+                <input
+                  aria-label="Display name"
+                  value={displayName}
+                  onChange={(event) => setDisplayName(event.target.value)}
+                  maxLength={24}
+                  autoFocus
+                />
+                <button type="submit" className="landing-nav-button">DONE</button>
+              </form>
+            )}
+          </nav>
           <section className="landing-hero" aria-labelledby="landing-title">
             <h1 id="landing-title">WALLY</h1>
             <p className="landing-subtitle">THE DAILY MARKET</p>
-            <p className="landing-microline">3 stocks <i /> $10,000 <i /> 9:30 AM – 4:00 PM ET</p>
+            <p className="landing-microline">3 STOCKS <i /> $10,000</p>
           </section>
           <div className="landing-dock-scrim" aria-hidden="true" />
           <section className="landing-dock" aria-label="Choose your trading mode">
-            <button className="landing-how" onClick={() => setHowOpen(true)}>▸ HOW TO PLAY</button>
             <div className="landing-mode-toggle" role="tablist" aria-label="Play mode">
               <button type="button" role="tab" aria-selected={mode === 'quick'} className={mode === 'quick' ? 'active' : ''} onClick={() => setMode('quick')}>
                 <strong>QUICK REPLAY</strong><small>2 MIN</small>
@@ -892,15 +961,12 @@ function App() {
                 <strong>LIVE MARKET</strong><small>REAL-TIME</small>
               </button>
             </div>
-            <p className="landing-mode-description">
+            <p className="landing-context" aria-live="polite">
               {mode === 'quick'
-                ? `Replay ${quickTradeDate}’s market day in two minutes. No account needed.`
-                : 'Follow today’s 9:30 AM – 4:00 PM ET market session.'}
+                ? `DAY #${puzzleNumber} · QUICK REPLAY · ${selectedQuickMarket.source === 'simulation' ? 'SIMULATED PRICES' : 'HISTORICAL PRICES'}`
+                : `DAY #${puzzleNumber} · ${marketState.isOpen ? `MARKET OPEN · ${apiKey ? 'LIVE QUOTES' : 'SIMULATED PRICES'}` : 'MARKET CLOSED · NEXT OPEN 9:30 AM ET'}`}
             </p>
-            {mode === 'live' && !marketState.isOpen && <div className="market-status-pill">MARKET CLOSED · NEXT OPEN 9:30 AM ET</div>}
-            {mode === 'live' && !apiKey && <div className="market-data-note">Live trading hours · simulated prices. Add a Twelve Data key in Settings for live quotes.</div>}
-            {mode === 'quick' && selectedQuickMarket.source === 'simulation' && <div className="market-data-note">Replay prices are simulated. Add a Twelve Data key in Settings for historical candles.</div>}
-            {!displayName.trim() ? (
+            {!displayName.trim() && (
               <label className={`guest-name-field${nameRequired ? ' needs-name' : ''}`} htmlFor="guest-display-name">
                 <span>DISPLAY NAME</span>
                 <input
@@ -912,37 +978,19 @@ function App() {
                   autoComplete="nickname"
                 />
               </label>
-            ) : (
-              <label className="guest-name-inline" htmlFor="guest-display-name">
-                <span>{authUser ? 'SIGNED IN AS' : 'TRADING AS'}</span>
-                <input id="guest-display-name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} maxLength={24} autoComplete="nickname" />
-              </label>
             )}
             {nameRequired && <p className="name-required-note" role="alert">Add a display name to enter the market.</p>}
             <button className="landing-start" onClick={beginTrading} disabled={isEntering}>
-              ▲ {mode === 'live' && activeGroup ? 'ENTER ELEVATOR' : mode === 'quick' ? 'BEGIN QUICK REPLAY' : 'BEGIN LIVE MARKET'} ▲
+              ▲ {mode === 'live' && activeGroup ? 'ENTER ELEVATOR' : 'BEGIN TRADING'} ▲
             </button>
-            <footer className="landing-footer">
-              <span>DAY #{puzzleNumber}</span>
-              <div>
-                <button onClick={openGroups}>GROUPS{activeGroup ? ` · ${activeGroup.name}` : ''}</button>
-                {authUser ? <><span className="footer-account">@{playerName}</span><button onClick={handleSignOut}>SIGN OUT</button></> : (
-                  <button onClick={() => {
-                    setAuthNotice('Sign in to create or join a group. Solo play is always available as a guest.')
-                    setAuthOpen(true)
-                  }}>SIGN IN</button>
-                )}
-              </div>
-            </footer>
           </section>
-          {mode === 'live' && authUser && activeGroup && (
+          {authUser && activeGroup && (
             <GroupStandings
               groups={groups}
               activeGroupId={activeGroupId}
-              rows={standingRows}
+              rows={markerRows}
               userId={authUser.id}
-              onEnter={beginTrading}
-              entering={isEntering}
+              mode={mode}
             />
           )}
           {groupError && <div className="group-sync-alert" role="status">{groupError}</div>}
@@ -950,7 +998,7 @@ function App() {
       )}
 
       {(isEntering || handoffActive) && <div className="tower-dive-overlay" aria-hidden="true" />}
-      {session && !session.finished && <NewsTicker session={session} />}
+      {session && !session.finished && !chartOpen && <NewsTicker session={session} />}
       {session?.mode === 'live' && session.liveReviewOnly && !session.finished && (
         <div className="live-review-banner">MARKET CLOSED · REVIEW PORTFOLIO OR STAGE TRADES</div>
       )}

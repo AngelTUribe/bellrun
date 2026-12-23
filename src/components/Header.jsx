@@ -6,6 +6,7 @@ export default function Header({ dateLabel, puzzleNumber, portfolioValue, return
   if (landing) {
     return (
       <header className="wally-landing-corner">
+        {onHelp && <button className="wally-icon-button help-button" aria-label="How to play" title="How to play" onClick={onHelp}>?</button>}
         {onSettings && <button className="wally-icon-button" aria-label="Settings" title="Settings" onClick={onSettings}>⚙</button>}
       </header>
     )

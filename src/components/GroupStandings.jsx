@@ -2,13 +2,13 @@ function floorLabel(floor) {
   return floor < 0 ? `B${Math.abs(floor)}` : `FL +${floor}`
 }
 
-export default function GroupStandings({ groups, activeGroupId, rows, userId, onEnter, entering }) {
+export default function GroupStandings({ groups, activeGroupId, rows, userId, mode }) {
   const activeGroup = groups.find((group) => group.id === activeGroupId)
   if (!activeGroup) return null
 
   return (
-    <div className="skyline-standings-overlay" aria-label={`${activeGroup.name} live standings`}>
-      <div className="skyline-group-title">{activeGroup.name} · LIVE</div>
+    <div className="skyline-standings-overlay" aria-label={`${activeGroup.name} ${mode === 'quick' ? 'Quick Replay' : 'Live Market'} standings`}>
+      <div className="skyline-group-title">{activeGroup.name} · {mode === 'quick' ? 'QUICK REPLAY' : 'LIVE'}</div>
       {rows.map((row) => {
         const floor = Number(row.current_floor) || 0
         const offset = Math.max(-175, Math.min(165, floor * 13))
@@ -28,8 +28,7 @@ export default function GroupStandings({ groups, activeGroupId, rows, userId, on
           </div>
         )
       })}
-      {!rows.length && <span className="standings-empty">No live positions yet</span>}
-      <button type="button" className="standings-enter-button" onClick={onEnter} disabled={entering}>▲ ENTER ELEVATOR ▲</button>
+      {!rows.length && <span className="standings-empty">{mode === 'quick' ? 'No completed replays yet' : 'No live positions yet'}</span>}
     </div>
   )
 }

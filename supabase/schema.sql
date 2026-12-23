@@ -28,9 +28,35 @@ create table if not exists public.daily_runs (
   current_value numeric not null default 10000,
   current_floor integer not null default 0,
   pnl_percent numeric not null default 0,
+  timeline jsonb not null default '[]'::jsonb,
   updated_at timestamptz not null default now(),
-  unique (user_id, mode, trade_date)
+  constraint daily_runs_user_mode_date_key unique (user_id, mode, trade_date)
 );
+
+alter table public.daily_runs
+  add column if not exists timeline jsonb not null default '[]'::jsonb;
+
+update public.daily_runs
+set timeline = '[]'::jsonb
+where timeline is null;
+
+alter table public.daily_runs
+  alter column timeline set default '[]'::jsonb,
+  alter column timeline set not null;
+
+do $$
+begin
+  if not exists (
+    select 1
+    from pg_constraint
+    where conname = 'daily_runs_user_mode_date_key'
+      and conrelid = 'public.daily_runs'::regclass
+  ) then
+    alter table public.daily_runs
+      add constraint daily_runs_user_mode_date_key unique (user_id, mode, trade_date);
+  end if;
+end;
+$$;
 
 create index if not exists group_members_user_id_idx on public.group_members (user_id);
 create index if not exists daily_runs_date_mode_idx on public.daily_runs (trade_date, mode);

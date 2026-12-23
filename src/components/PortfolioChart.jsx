@@ -9,6 +9,7 @@ function money(value) {
 }
 
 function PortfolioValueChart({ session }) {
+  const [hoverMinute, setHoverMinute] = useState(null)
   const history = session.history?.length
     ? session.history.slice(0, session.minute + 1)
     : [{ minute: 0, portfolio: STARTING_BALANCE }]
@@ -24,44 +25,82 @@ function PortfolioValueChart({ session }) {
     return `${index ? 'L' : 'M'}${x.toFixed(1)},${y(entry.portfolio).toFixed(1)}`
   }).join(' ')
   const currentValue = values[values.length - 1]
-  const change = currentValue - STARTING_BALANCE
-  const color = change >= 0 ? '#34c77b' : '#e05252'
+  const changePct = (currentValue / STARTING_BALANCE - 1) * 100
+  const color = changePct >= 0 ? '#34c77b' : '#e05252'
   const area = `${path} L${PLOT.left + session.minute / (SESSION_MINUTES - 1) * (PLOT.right - PLOT.left)},${PLOT.bottom} L${PLOT.left},${PLOT.bottom} Z`
+  const hovered = hoverMinute === null
+    ? null
+    : history.reduce((closest, entry) => (
+      Math.abs(entry.minute - hoverMinute) < Math.abs(closest.minute - hoverMinute) ? entry : closest
+    ), history[0])
+  const hoveredX = hovered
+    ? PLOT.left + hovered.minute / (SESSION_MINUTES - 1) * (PLOT.right - PLOT.left)
+    : 0
+  const hoveredY = hovered ? y(hovered.portfolio) : 0
+
+  function updateHover(event) {
+    const bounds = event.currentTarget.getBoundingClientRect()
+    const svgX = ((event.clientX - bounds.left) / bounds.width) * 900
+    const progress = Math.max(0, Math.min(1, (svgX - PLOT.left) / (PLOT.right - PLOT.left)))
+    setHoverMinute(progress * (SESSION_MINUTES - 1))
+  }
 
   return (
     <section className="chart-card portfolio-chart-card" aria-label="Total portfolio chart">
       <header className="chart-heading">
-        <div><span className="chart-ticker">TOTAL PORTFOLIO</span><span className="chart-subtitle">Account value · market day</span></div>
-        <div className="chart-current"><strong>{money(currentValue)}</strong><span className={change >= 0 ? 'gain' : 'loss'}>{change >= 0 ? '+' : '−'}{money(Math.abs(change))}</span></div>
+        <span className="chart-ticker">PORTFOLIO</span>
+        <div className="chart-current"><strong>{money(currentValue)}</strong><span className={changePct >= 0 ? 'gain' : 'loss'}>{changePct >= 0 ? '+' : ''}{changePct.toFixed(1)}%</span></div>
       </header>
       <div className="chart-svg-wrap portfolio-chart-svg-wrap">
-        <svg className="price-chart portfolio-price-chart" viewBox="0 0 900 320" role="img" aria-label={`Portfolio value through ${marketTime(session.minute)}`}>
-          {[0, 1, 2, 3, 4].map((step) => {
-            const value = max - (max - min) * step / 4
-            return (
-              <g key={step}>
-                <line x1={PLOT.left} x2={PLOT.right} y1={y(value)} y2={y(value)} className="chart-gridline" />
-                <text x={PLOT.left - 8} y={y(value) + 5} textAnchor="end" className="axis-label">{money(value)}</text>
-              </g>
-            )
-          })}
-          <path d={area} fill={color} fillOpacity=".12" />
-          <path d={path} fill="none" stroke={color} strokeWidth="4" strokeLinejoin="round" strokeLinecap="round" />
-          {[0, 97, 194, 291, 389].map((minute) => {
-            const x = PLOT.left + minute / (SESSION_MINUTES - 1) * (PLOT.right - PLOT.left)
-            return <text key={minute} x={x} y="303" textAnchor={minute === 0 ? 'start' : minute === 389 ? 'end' : 'middle'} className="axis-label">{minute === 389 ? '4:00 PM' : marketTime(minute)}</text>
-          })}
+        <svg
+          className="price-chart portfolio-price-chart"
+          viewBox="0 0 900 320"
+          role="img"
+          aria-label={`Portfolio value through ${marketTime(session.minute)}`}
+          onPointerMove={updateHover}
+          onPointerLeave={() => setHoverMinute(null)}
+        >
+          <line x1={PLOT.left} x2={PLOT.right} y1={y(STARTING_BALANCE)} y2={y(STARTING_BALANCE)} className="chart-baseline" />
+          <text x={PLOT.left} y={y(STARTING_BALANCE) - 9} className="baseline-label">$10,000 · FLOOR 0</text>
+          <path d={area} fill={color} fillOpacity=".1" />
+          <path d={path} fill="none" stroke={color} strokeWidth="5" strokeLinejoin="round" strokeLinecap="round" />
+          {hovered && (
+            <g className="chart-hover-mark">
+              <line x1={hoveredX} x2={hoveredX} y1={PLOT.top} y2={PLOT.bottom} />
+              <circle cx={hoveredX} cy={hoveredY} r="6" />
+            </g>
+          )}
+          <text x={PLOT.left} y="303" textAnchor="start" className="axis-label">9:30 AM</text>
+          <text x={PLOT.right} y="303" textAnchor="end" className="axis-label">4:00 PM</text>
         </svg>
+        {hovered && (
+          <div
+            className="chart-hover-tooltip"
+            style={{ left: `${Math.max(12, Math.min(88, (hoveredX / 900) * 100))}%` }}
+          >
+            <strong>{marketTime(hovered.minute)}</strong>
+            <span>{money(hovered.portfolio)}</span>
+            <b className={hovered.portfolio >= STARTING_BALANCE ? 'gain' : 'loss'}>
+              {((hovered.portfolio / STARTING_BALANCE - 1) * 100) >= 0 ? '+' : ''}
+              {((hovered.portfolio / STARTING_BALANCE - 1) * 100).toFixed(1)}%
+            </b>
+          </div>
+        )}
       </div>
     </section>
   )
 }
 
-export default function PortfolioChart({ session, selectedTicker, onSelectTicker }) {
-  const [activeTab, setActiveTab] = useState(selectedTicker)
+export default function PortfolioChart({
+  session,
+  selectedTicker,
+  onSelectTicker,
+  initialTab = 'portfolio',
+}) {
+  const [activeTab, setActiveTab] = useState(initialTab)
+  const visibleTab = activeTab !== 'portfolio' && activeTab !== selectedTicker ? selectedTicker : activeTab
   const market = session.market
-  const selectedStock = market.stocks[activeTab]
-  const holding = session.holdings[activeTab] || { shares: 0, averagePrice: 0 }
+  const selectedStock = market.stocks[visibleTab]
 
   return (
     <div className="portfolio-chart-shell">
@@ -69,19 +108,19 @@ export default function PortfolioChart({ session, selectedTicker, onSelectTicker
         <button
           type="button"
           role="tab"
-          aria-selected={activeTab === 'portfolio'}
-          className={activeTab === 'portfolio' ? 'active' : ''}
+          aria-selected={visibleTab === 'portfolio'}
+          className={visibleTab === 'portfolio' ? 'active' : ''}
           onClick={() => setActiveTab('portfolio')}
         >
-          Total portfolio
+          PORTFOLIO
         </button>
         {market.tickers.map((ticker) => (
           <button
             key={ticker.symbol}
             type="button"
             role="tab"
-            aria-selected={activeTab === ticker.symbol}
-            className={activeTab === ticker.symbol ? 'active' : ''}
+            aria-selected={visibleTab === ticker.symbol}
+            className={visibleTab === ticker.symbol ? 'active' : ''}
             onClick={() => {
               setActiveTab(ticker.symbol)
               onSelectTicker(ticker.symbol)
@@ -91,14 +130,11 @@ export default function PortfolioChart({ session, selectedTicker, onSelectTicker
           </button>
         ))}
       </div>
-      {activeTab === 'portfolio'
+      {visibleTab === 'portfolio'
         ? <PortfolioValueChart session={session} />
         : <StockChart
           stock={selectedStock}
           minute={session.minute}
-          shares={holding.shares}
-          averagePrice={holding.averagePrice}
-          trades={session.trades}
         />}
     </div>
   )

@@ -50,14 +50,18 @@ export async function joinGroup(inviteCode) {
   return unwrap(await client.rpc('join_group_by_invite', { invite_code_input: inviteCode.trim().toUpperCase() }))
 }
 
-export async function loadGroupStandings(groupId, tradeDate) {
+export async function loadGroupStandings(groupId, tradeDate, mode = 'live') {
   const client = requireClient()
   const members = unwrap(await client.from('group_members').select('user_id').eq('group_id', groupId))
   const userIds = members.map(({ user_id }) => user_id)
   if (!userIds.length) return []
 
   const [runs, profiles] = await Promise.all([
-    client.from('daily_runs').select('user_id, current_value, current_floor, pnl_percent, updated_at').eq('mode', 'live').eq('trade_date', tradeDate).in('user_id', userIds),
+    client.from('daily_runs')
+      .select('user_id, mode, trade_date, current_value, current_floor, pnl_percent, timeline, updated_at')
+      .eq('mode', mode)
+      .eq('trade_date', tradeDate)
+      .in('user_id', userIds),
     client.from('profiles').select('id, display_name').in('id', userIds),
   ])
   const runRows = unwrap(runs)

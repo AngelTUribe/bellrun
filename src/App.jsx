@@ -336,7 +336,8 @@ function App() {
   const [chartOpen, setChartOpen] = useState(false)
   const [profile, setProfile] = useState(() => readStorage(PROFILE_STORAGE_KEY, null))
   const [players, setPlayers] = useState(() => readStorage(PLAYERS_STORAGE_KEY, []))
-  const [creatorOpen, setCreatorOpen] = useState(() => !readStorage(PROFILE_STORAGE_KEY, null))
+  const [creatorOpen, setCreatorOpen] = useState(false)
+  const [rideAfterCharacterSave, setRideAfterCharacterSave] = useState(false)
   const [isEntering, setIsEntering] = useState(false)
   const [handoffActive, setHandoffActive] = useState(false)
   const [session, setSession] = useState(() => restoreSession(dateKey, fallbackMarket, readStorage(PROFILE_STORAGE_KEY, null)))
@@ -456,7 +457,7 @@ function App() {
       startDailyRef.current?.()
       setIsEntering(false)
       setHandoffActive(true)
-    }, 2550)
+    }, 3200)
     return () => window.clearTimeout(timer)
   }, [isEntering])
 
@@ -469,6 +470,7 @@ function App() {
   function beginTrading() {
     if (isEntering) return
     if (!profile) {
+      setRideAfterCharacterSave(true)
       setCreatorOpen(true)
       return
     }
@@ -485,6 +487,10 @@ function App() {
     setPlayers((current) => upsertPlayer(current, makePlayerRecord(nextProfile, session?.history || [{ minute: 0, portfolio: STARTING_BALANCE }])))
     setSession((current) => current ? { ...current, player: nextProfile } : current)
     setCreatorOpen(false)
+    if (rideAfterCharacterSave) {
+      setRideAfterCharacterSave(false)
+      setIsEntering(true)
+    }
   }
 
   function buyStock(fraction) {
@@ -670,7 +676,14 @@ function App() {
       )}
 
       {howOpen && <HowToPlayModal onClose={() => setHowOpen(false)} />}
-      {creatorOpen && <CharacterModal initialProfile={profile} onSave={saveCharacter} onClose={() => setCreatorOpen(false)} />}
+      {creatorOpen && <CharacterModal
+        initialProfile={profile}
+        onSave={saveCharacter}
+        onClose={() => {
+          setCreatorOpen(false)
+          setRideAfterCharacterSave(false)
+        }}
+      />}
       {settingsOpen && <SettingsModal
         apiValue={apiDraft}
         onApiChange={setApiDraft}

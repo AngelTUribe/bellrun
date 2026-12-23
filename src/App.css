@@ -36,20 +36,20 @@
 }
 .skyline-scale-layer { transform-origin: 50% 35%; }
 .is-entering .pixel-skyline-layer.wallstreet .skyline-scale-layer {
-  animation: skyline-tower-zoom 1100ms cubic-bezier(.25, .1, .25, 1) forwards;
+  animation: skyline-tower-zoom 1000ms cubic-bezier(.25, .1, .25, 1) forwards;
 }
 .is-entering .pixel-skyline-layer.buildingbackground .skyline-scale-layer {
-  animation: skyline-city-zoom 1100ms cubic-bezier(.25, .1, .25, 1) forwards;
+  animation: skyline-city-zoom 1000ms cubic-bezier(.25, .1, .25, 1) forwards;
 }
 .is-entering .pixel-skyline-layer.sun .skyline-scale-layer,
 .is-entering .pixel-skyline-layer.cloud .skyline-scale-layer {
-  animation: skyline-atmosphere-zoom 1100ms cubic-bezier(.25, .1, .25, 1) forwards;
+  animation: skyline-atmosphere-zoom 1000ms cubic-bezier(.25, .1, .25, 1) forwards;
 }
 .is-entering .pixel-skyline-layer.wallstreet .skyline-pan-layer {
-  animation: skyline-tower-pan 1550ms cubic-bezier(.37, 0, .63, 1) 850ms forwards;
+  animation: skyline-tower-pan 2150ms cubic-bezier(.35, 0, .65, 1) 800ms forwards;
 }
 .is-entering .pixel-skyline-layer.buildingbackground .skyline-pan-layer {
-  animation: skyline-city-pan 1550ms cubic-bezier(.37, 0, .63, 1) 850ms forwards;
+  animation: skyline-city-pan 2150ms cubic-bezier(.35, 0, .65, 1) 800ms forwards;
 }
 .pixel-skyline-layer img {
   display: block;
@@ -299,7 +299,7 @@
   background: #0d0e11;
   opacity: 0;
   pointer-events: none;
-  animation: tower-dive-blackout 800ms ease-in-out 1700ms forwards;
+  animation: tower-dive-blackout 800ms ease-in-out 2350ms forwards;
 }
 .landing-how {
   display: block;
@@ -620,11 +620,11 @@ kbd { padding: 2px 5px; border: 1px solid #77717a; background: #292833; color: #
   0%, 100% { opacity: .88; filter: drop-shadow(0 0 12px #ffc56388); }
   50% { opacity: 1; filter: drop-shadow(0 0 24px #ffd674cc); }
 }
-@keyframes skyline-tower-zoom { from { transform: scale(1); } to { transform: scale(2.15); } }
+@keyframes skyline-tower-zoom { from { transform: scale(1); } to { transform: scale(2.7); } }
 @keyframes skyline-city-zoom { from { transform: scale(1); } to { transform: scale(1.35); } }
 @keyframes skyline-atmosphere-zoom { from { transform: scale(1); } to { transform: scale(1.12); } }
-@keyframes skyline-tower-pan { from { transform: translateY(0); } to { transform: translateY(-35%); } }
-@keyframes skyline-city-pan { from { transform: translateY(0); } to { transform: translateY(-15%); } }
+@keyframes skyline-tower-pan { from { transform: translateY(0); } to { transform: translateY(-105%); } }
+@keyframes skyline-city-pan { from { transform: translateY(0); } to { transform: translateY(-25%); } }
 @keyframes tower-dive-blackout { from { opacity: 0; } to { opacity: 1; } }
 @keyframes elevator-scene-arrive { from { opacity: 0; } to { opacity: 1; } }
 

@@ -1,4 +1,4 @@
-export default function Header({ dateLabel, puzzleNumber, marketLabel, onSettings, settingsLabel = 'Market data settings' }) {
+export default function Header({ dateLabel, puzzleNumber, marketLabel, onSettings, settingsLabel = 'Arcade settings' }) {
   return (
     <header className="topbar">
       <a className="wordmark" href="#" onClick={(event) => event.preventDefault()} aria-label="BellRun home">

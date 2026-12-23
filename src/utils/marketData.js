@@ -140,7 +140,7 @@ export const SESSION_MINUTES = 390
 export const STARTING_BALANCE = 10000
 export const SESSION_DURATION_MS = 120000
 const CACHE_PREFIX = 'bellrun-market-'
-const CACHE_VERSION = 2
+const CACHE_VERSION = 3
 
 const NEWS = [
   { minute: 45, headline: 'New AI chip partnership lifts semiconductor shares', impacts: { NVDA: 0.005, AMD: 0.0015 }, sectorImpacts: { chips: 0.0012 } },
@@ -155,6 +155,22 @@ const PREMARKET_HEADLINES = [
   'Investors watch for fresh auto delivery numbers',
   'Tech shares steady before the opening bell',
 ]
+
+function createDailyNews(tickers) {
+  const sectors = new Set(tickers.map((ticker) => ticker.sector))
+  const headlines = [
+    sectors.has('chips') ? NEWS[0].headline : 'Opening-hour buying lifts large-cap stocks',
+    sectors.has('auto') ? NEWS[1].headline : 'Fresh consumer data gives investors a reason to cheer',
+    sectors.has('chips') ? NEWS[2].headline : 'Earnings outlook nudges broad-market shares higher',
+    sectors.has('social') || sectors.has('internet') ? NEWS[3].headline : 'Online spending sends a fresh signal to investors',
+    NEWS[4].headline,
+  ]
+  return NEWS.map((event, index) => ({
+    ...event,
+    headline: headlines[index],
+    broadImpact: event.broadImpact ?? (index < 4 ? 0.00025 : undefined),
+  }))
+}
 
 export function hashSeed(value) {
   let hash = 1779033703 ^ value.length
@@ -174,6 +190,17 @@ export function mulberry32(seed) {
     value ^= value + Math.imul(value ^ (value >>> 7), value | 61)
     return ((value ^ (value >>> 14)) >>> 0) / 4294967296
   }
+}
+
+export function getDailyTickers(dateKey, count = 3) {
+  const random = mulberry32(hashSeed(`daily-stocks-${dateKey}`))
+  const pool = [...COMPANY_UNIVERSE]
+  const selected = []
+  while (selected.length < count && pool.length) {
+    const index = Math.floor(random() * pool.length)
+    selected.push(pool.splice(index, 1)[0])
+  }
+  return selected
 }
 
 function buildStock(ticker, prices, volumes) {
@@ -198,16 +225,17 @@ export function getCompaniesForSymbols(symbols) {
 
 export function generateMarketDay(dateKey, tickers = TICKERS) {
   const random = mulberry32(hashSeed(dateKey))
+  const dailyNews = createDailyNews(tickers)
   const stocks = Object.fromEntries(tickers.map((ticker) => {
     const openingPrice = ticker.open * (1 + (random() - 0.5) * 0.018)
     return [ticker.symbol, { ticker, prices: [openingPrice], volumes: [Math.round(450000 + random() * 350000)] }]
   }))
-  const news = NEWS.map((event) => ({ minute: event.minute, headline: event.headline }))
+  const news = dailyNews.map((event) => ({ minute: event.minute, headline: event.headline }))
 
   for (let minute = 1; minute < SESSION_MINUTES; minute += 1) {
     const broadMarketMove = (random() - 0.5) * 0.0022
     const chipSectorMove = (random() - 0.5) * 0.0015
-    const event = NEWS.find((item) => item.minute === minute)
+    const event = dailyNews.find((item) => item.minute === minute)
 
     for (const ticker of tickers) {
       const stock = stocks[ticker.symbol]
@@ -261,6 +289,10 @@ function writeCache(dateKey, tickers, data) {
   }
 }
 
+export function cacheMarketDay(dateKey, tickers, data) {
+  writeCache(dateKey, tickers, data)
+}
+
 async function fetchTicker(ticker, apiKey) {
   const params = new URLSearchParams({
     symbol: ticker.symbol,
@@ -297,7 +329,7 @@ export async function loadMarketDay(dateKey, apiKey, tickers = TICKERS) {
     dateKey,
     source: 'Twelve Data',
     tickers,
-    news: NEWS.map((event) => ({ minute: event.minute, headline: event.headline })),
+    news: createDailyNews(tickers).map((event) => ({ minute: event.minute, headline: event.headline })),
     premarket: PREMARKET_HEADLINES,
     stocks,
   }
@@ -345,10 +377,47 @@ export function portfolioValue(cash, positions, market, minute) {
 }
 
 export function benchmarkValue(market, minute) {
-  return (market.tickers || TICKERS).reduce((total, ticker) => {
+  const tickers = market.tickers || TICKERS
+  const allocation = STARTING_BALANCE / tickers.length
+  return tickers.reduce((total, ticker) => {
     const stock = market.stocks[ticker.symbol]
-    return total + 2500 * (stock.prices[minute] / stock.prices[0])
+    return total + allocation * (stock.prices[minute] / stock.prices[0])
   }, 0)
+}
+
+export function createRaceRacerSeries(market, portfolioHistory) {
+  let historyIndex = 0
+  let lastPlayerValue = STARTING_BALANCE
+  const playerHistory = Array.from({ length: SESSION_MINUTES }, (_, minute) => {
+    while (historyIndex < portfolioHistory.length && portfolioHistory[historyIndex].minute <= minute) {
+      lastPlayerValue = portfolioHistory[historyIndex].portfolio
+      historyIndex += 1
+    }
+    return lastPlayerValue
+  })
+  const finalWinner = market.tickers.reduce((best, ticker) => {
+    const change = market.stocks[ticker.symbol].prices[SESSION_MINUTES - 1] / market.stocks[ticker.symbol].prices[0]
+    return change > best.change ? { ticker, change } : best
+  }, { ticker: market.tickers[0], change: -Infinity }).ticker
+  const stockRacer = (id, name, sprite, ticker) => ({
+    id,
+    name,
+    sprite,
+    history: market.stocks[ticker.symbol].prices.map((price) => STARTING_BALANCE * price / market.stocks[ticker.symbol].prices[0]),
+  })
+  return [
+    { id: 'you', name: 'YOU', sprite: 'cat', history: playerHistory },
+    stockRacer('pigeon', 'BRIEFCASE PIGEON', 'pigeon', market.tickers[0]),
+    stockRacer('frog', 'WALL ST. FROG', 'frog', market.tickers[1]),
+    stockRacer('coffee', 'COFFEE RUNNER', 'coffee', market.tickers[2]),
+    stockRacer('bull', 'GOLDEN BULL', 'bull', finalWinner),
+    {
+      id: 'split',
+      name: 'EQUAL SPLIT',
+      sprite: 'robot',
+      history: Array.from({ length: SESSION_MINUTES }, (_, minute) => benchmarkValue(market, minute)),
+    },
+  ]
 }
 
 export function buildRank(returnPercent) {

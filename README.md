@@ -1,8 +1,8 @@
 # BellRun
 
-BellRun is a daily, two-minute stock-trading arcade simulation built with React and Vite. Players choose four companies to trade with simulated cash, optional short positions and leverage, automated stop/target orders, and compare their results with an equal-split buy-and-hold benchmark.
+BellRun is a goofy, daily pixel-art stock race built with React and Vite. Everyone gets the same three seeded stocks, $10,000 in pretend cash, and a crew of five Wall Street oddballs to race from the opening bell to 4:00 PM.
 
-Before a run, players can search a curated pool of 100 large-cap companies and save any four as their lineup. The selected companies are used consistently for the day's market, watchlist, and equal-split benchmark.
+Buy 25%, 50%, or all of your available cash; sell half or all of your shares; then see how you placed against the market-linked rivals and equal-split robot. The day and active portfolio are saved in local storage, and the settings gear can enable a 15-second fast-forward demo.
 
 ## Run locally
 

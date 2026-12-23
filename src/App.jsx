@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import ControlDeck from './components/ControlDeck.jsx'
 import CharacterCreator from './components/CharacterCreator.jsx'
+import ElevatorRide from './components/ElevatorRide.jsx'
 import Header from './components/Header.jsx'
 import HowToPlayModal from './components/HowToPlayModal.jsx'
-import PixelAvatar from './components/PixelAvatar.jsx'
+import SkyscraperLanding from './components/SkyscraperLanding.jsx'
 import PixelWallStreet from './components/PixelWallStreet.jsx'
 import ResultsModal from './components/ResultsModal.jsx'
 import StockChart from './components/StockChart.jsx'
@@ -22,12 +23,13 @@ import {
   STARTING_BALANCE,
 } from './utils/marketData.js'
 import { DEFAULT_AVATAR } from './utils/avatar.js'
+import { startElevatorMusic } from './utils/elevatorMusic.js'
 import './App.css'
 
-const API_KEY_STORAGE = 'bellrun-twelve-data-key'
-const FAST_FORWARD_KEY = 'bellrun-fast-forward'
-const PROFILE_STORAGE_KEY = 'bellrun-player-profile'
-const PLAYERS_STORAGE_KEY = 'bellrun-players'
+const API_KEY_STORAGE = 'wally-twelve-data-key'
+const FAST_FORWARD_KEY = 'wally-fast-forward'
+const PROFILE_STORAGE_KEY = 'wally-player-profile'
+const PLAYERS_STORAGE_KEY = 'wally-players'
 const SESSION_VERSION = 2
 const FAST_SESSION_DURATION_MS = 15000
 
@@ -40,7 +42,7 @@ function readStorage(key, fallback) {
     const stored = window.localStorage.getItem(key)
     return stored ? JSON.parse(stored) : fallback
   } catch (error) {
-    console.error(`Unable to read BellRun storage key "${key}".`, error)
+    console.error(`Unable to read WALLY storage key "${key}".`, error)
     return fallback
   }
 }
@@ -49,15 +51,7 @@ function writeStorage(key, value) {
   try {
     window.localStorage.setItem(key, JSON.stringify(value))
   } catch (error) {
-    console.error(`Unable to save BellRun storage key "${key}".`, error)
-  }
-}
-
-function removeStorage(key) {
-  try {
-    window.localStorage.removeItem(key)
-  } catch (error) {
-    console.error(`Unable to clear BellRun storage key "${key}".`, error)
+    console.error(`Unable to save WALLY storage key "${key}".`, error)
   }
 }
 
@@ -65,56 +59,13 @@ function readApiKey() {
   try {
     return window.localStorage.getItem(API_KEY_STORAGE) || import.meta.env.VITE_TWELVE_DATA_KEY || ''
   } catch (error) {
-    console.error('Unable to read the BellRun Twelve Data key.', error)
+    console.error('Unable to read the WALLY Twelve Data key.', error)
     return import.meta.env.VITE_TWELVE_DATA_KEY || ''
   }
 }
 
-function formatLongDate(date) {
-  return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(date)
-}
-
 function sessionStorageKey(dateKey) {
-  return `bellrun-session-v2-${dateKey}`
-}
-
-function marketSnapshotKey(dateKey, symbols) {
-  return `bellrun-session-market-${dateKey}-${[...symbols].sort().join('-')}`
-}
-
-function restoreSession(dateKey, market, profile) {
-  const saved = readStorage(sessionStorageKey(dateKey), null)
-  if (!saved || saved.version !== SESSION_VERSION || saved.dateKey !== dateKey || !saved.session) return null
-  const symbols = market.tickers.map((ticker) => ticker.symbol)
-  if (!Array.isArray(saved.symbols) || saved.symbols.length !== symbols.length || saved.symbols.some((symbol, index) => symbol !== symbols[index])) return null
-  const savedMarket = readStorage(marketSnapshotKey(dateKey, symbols), null)
-  const savedMarketSymbols = savedMarket?.tickers?.map((ticker) => ticker.symbol)
-  const marketIsValid = Boolean(savedMarket?.stocks)
-    && savedMarketSymbols?.length === symbols.length
-    && savedMarketSymbols.every((symbol, index) => symbol === symbols[index])
-    && symbols.every((symbol) => savedMarket.stocks[symbol]?.prices.length === SESSION_MINUTES)
-  const restoredSession = {
-    ...saved.session,
-    market: marketIsValid ? savedMarket : market,
-    player: saved.session.player || profile,
-    trades: Array.isArray(saved.session.trades) ? saved.session.trades : [],
-  }
-  if (restoredSession.finished && !Array.isArray(restoredSession.result?.players)) {
-    restoredSession.result = makeResult(
-      restoredSession.market,
-      restoredSession.cash,
-      restoredSession.minute,
-      restoredSession.history || [],
-      restoredSession.tradesUsed || 0,
-      restoredSession.player,
-    )
-  }
-  return restoredSession
-}
-
-function getDailyResult(dateKey) {
-  const result = readStorage(`bellrun-result-${dateKey}`, null)
-  return result?.version === SESSION_VERSION && Array.isArray(result.players) ? result : null
+  return `wally-session-v2-${dateKey}`
 }
 
 function portfolioValue(cash, holdings, market, minute) {
@@ -151,25 +102,6 @@ function makePlayerRecord(profile, history) {
 
 function upsertPlayer(players, player) {
   return [...players.filter((entry) => entry.id !== player.id), player]
-}
-
-function makeSession(market, fastForward, player) {
-  const holdings = Object.fromEntries(market.tickers.map((ticker) => [ticker.symbol, { shares: 0, averagePrice: 0 }]))
-  return {
-    market,
-    startedAt: Date.now(),
-    durationMs: fastForward ? FAST_SESSION_DURATION_MS : SESSION_DURATION_MS,
-    minute: 0,
-    cash: STARTING_BALANCE,
-    holdings,
-    tradesUsed: 0,
-    trades: [],
-    player,
-    history: [{ minute: 0, portfolio: STARTING_BALANCE, benchmark: STARTING_BALANCE }],
-    finished: false,
-    showResults: false,
-    result: null,
-  }
 }
 
 function makeResult(market, cash, minute, history, tradesUsed, player) {
@@ -230,7 +162,7 @@ function SettingsModal({ apiValue, onApiChange, onApiSave, onClose, apiStatus, a
     <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <section className="modal-card settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
         <button className="modal-close" onClick={onClose} aria-label="Close settings">×</button>
-        <div className="modal-eyebrow">ARCADE SETTINGS</div>
+        <div className="modal-eyebrow">MARKET SETTINGS</div>
         <h2 id="settings-title">Tune your<br /><span>trading day.</span></h2>
         <label className="setting-toggle">
           <input type="checkbox" checked={fastForward} onChange={(event) => onFastForward(event.target.checked)} />
@@ -255,7 +187,7 @@ function MarketHud({ session, value, returnPercent, onHelp }) {
   return (
     <section className="market-hud">
       <div className="market-clock">
-        <span className="pixel-label"><i className="live-dot" />{session.finished ? 'CLOSING BELL' : 'MARKET CLOCK'}</span>
+        <span className="pixel-label"><i className="live-dot" />{session.finished ? 'MARKET CLOSE' : 'MARKET CLOCK'}</span>
         <strong>{time}</strong>
         <div className="market-progress"><span style={{ width: `${progress}%` }} /></div>
         <div className="market-endpoints"><span>9:30 AM</span><span>4:00 PM</span></div>
@@ -275,9 +207,9 @@ function NewsTicker({ session }) {
   const latest = [...session.market.news].reverse().find((item) => item.minute <= session.minute)
   return (
     <div className="news-ticker">
-      <span>BREAKING BELL</span>
+      <span>MARKET WIRE</span>
       <b>{latest ? marketTime(latest.minute) : '9:30 AM'}</b>
-      <p>{latest?.headline || 'The bell rings. Pick a stock and start the race.'}</p>
+      <p>{latest?.headline || 'The market opens. Pick a stock and begin trading.'}</p>
     </div>
   )
 }
@@ -302,14 +234,16 @@ function App() {
   const [howOpen, setHowOpen] = useState(false)
   const [profile, setProfile] = useState(() => readStorage(PROFILE_STORAGE_KEY, null))
   const [players, setPlayers] = useState(() => readStorage(PLAYERS_STORAGE_KEY, []))
-  const [creatorOpen, setCreatorOpen] = useState(() => !readStorage(PROFILE_STORAGE_KEY, null))
-  const [session, setSession] = useState(() => restoreSession(dateKey, fallbackMarket, readStorage(PROFILE_STORAGE_KEY, null)))
+  const [creatorOpen, setCreatorOpen] = useState(false)
+  const [session, setSession] = useState(null)
+  const [entryPhase, setEntryPhase] = useState(null)
+  const stopElevatorMusic = useRef(null)
   const [selectedTicker, setSelectedTicker] = useState(dailyTickers[0].symbol)
-  const [showSavedResult, setShowSavedResult] = useState(false)
-  const dailyResult = getDailyResult(dateKey)
   const sessionStartedAt = session?.startedAt
   const sessionDurationMs = session?.durationMs
   const sessionFinished = session?.finished
+
+  useEffect(() => () => stopElevatorMusic.current?.(), [])
 
   useEffect(() => {
     writeStorage(FAST_FORWARD_KEY, fastForward)
@@ -333,7 +267,7 @@ function App() {
         if (!active) return
         console.error('Unable to fetch Twelve Data market prices; using seeded simulation.', error)
         setApiStatus('error')
-        setApiError(`${error.message} BellRun is still playable with its seeded market.`)
+        setApiError(`${error.message} WALLY is still playable with its seeded market.`)
       })
     return () => { active = false }
   }, [apiKey, apiReload, dateKey, dailyTickers, market.source])
@@ -354,10 +288,7 @@ function App() {
 
   useEffect(() => {
     const key = sessionStorageKey(dateKey)
-    if (!session) {
-      removeStorage(key)
-      return
-    }
+    if (!session) return
     const snapshot = {
       startedAt: session.startedAt,
       durationMs: session.durationMs,
@@ -378,7 +309,7 @@ function App() {
       symbols: session.market.tickers.map((ticker) => ticker.symbol),
       session: snapshot,
     })
-    if (session.finished && session.result) writeStorage(`bellrun-result-${dateKey}`, session.result)
+    if (session.finished && session.result) writeStorage(`wally-result-${dateKey}`, session.result)
   }, [session, dateKey, profile])
 
   useEffect(() => {
@@ -394,19 +325,22 @@ function App() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [session, settingsOpen, howOpen])
 
-  function startDaily() {
-    if (!profile) {
-      setCreatorOpen(true)
-      return
-    }
-    if (getDailyResult(dateKey)) {
-      setShowSavedResult(true)
-      return
-    }
-    setSelectedTicker(market.tickers[0].symbol)
-    writeStorage(marketSnapshotKey(dateKey, market.tickers.map((ticker) => ticker.symbol)), market)
-    setSession(makeSession(market, fastForward, profile))
+  function beginTrading() {
+    stopElevatorMusic.current = startElevatorMusic()
+    setEntryPhase('entering')
   }
+
+  function exitElevator() {
+    stopElevatorMusic.current?.()
+    stopElevatorMusic.current = null
+    setEntryPhase(null)
+  }
+
+  useEffect(() => {
+    if (entryPhase !== 'entering') return undefined
+    const timer = window.setTimeout(() => setEntryPhase('elevator'), 850)
+    return () => window.clearTimeout(timer)
+  }, [entryPhase])
 
   function saveCharacter(nextProfile) {
     setProfile(nextProfile)
@@ -499,47 +433,33 @@ function App() {
     if (!profile) return null
     return makePlayerRecord(session?.player || profile, session?.history || [{ minute: 0, portfolio: STARTING_BALANCE }])
   }, [profile, session?.player, session?.history])
-  const currentPlayers = useMemo(() => currentPlayer ? upsertPlayer(players, currentPlayer) : players, [currentPlayer, players])
   useEffect(() => {
     if (currentPlayer) writeStorage(PLAYERS_STORAGE_KEY, upsertPlayer(players, currentPlayer))
   }, [currentPlayer, players])
-  const raceTickers = activeMarket.tickers.map((ticker) => ({
+  const marketTickers = activeMarket.tickers.map((ticker) => ({
     ...ticker,
     price: activeMarket.stocks[ticker.symbol].prices[minute],
     prices: activeMarket.stocks[ticker.symbol].prices,
   }))
 
   return (
-    <main className={`app-shell${session ? ' trading-shell' : ' briefing-shell'}`}>
-      <Header
-        dateLabel={formatLongDate(today)}
+    <main className={`app-shell${session ? ' trading-shell' : ' elevator-shell'}`}>
+      {!entryPhase && <Header
         puzzleNumber={puzzleNumber}
         marketLabel="DAILY WALL STREET DASH"
         onEditCharacter={() => setCreatorOpen(true)}
-        onSettings={() => { setApiDraft(apiKey); setSettingsOpen(true) }}
-      />
+      />}
 
-      {!session && (
-        <section className="briefing">
-          <div className="brief-tag"><i /> DAILY MARKET · #{puzzleNumber}</div>
-          <h1>Ready, set,<br /><em>ring the bell!</em></h1>
-          <p className="brief-copy">Three surprise stocks. One tiny Wall Street. See what your trading instincts can do.</p>
-          <div className="daily-stock-label"><span>TODAY’S LOCKED PICKS</span><span>SEEDED DAILY</span></div>
-          <div className="brief-prices">{market.tickers.map((ticker, index) => <div key={ticker.symbol}><i>0{index + 1}</i><span>{ticker.symbol}</span><b>${market.stocks[ticker.symbol].prices[0].toFixed(2)}</b><small>{ticker.name}</small></div>)}</div>
-          <div className="brief-note">{profile ? <PixelAvatar avatarConfig={profile.avatarConfig} size={42} /> : <span>🐱</span>}<p>{profile ? <><b>{profile.name}</b>, your character is ready.</> : <>Make a cute character, then start with </>} <b>$10,000 pretend cash.</b> Buy low, sell high, and compare your day with Equal Split.</p></div>
-          <div className="brief-actions">
-            <button className="primary-button ring-button" onClick={startDaily}>{dailyResult ? 'Watch today’s replay' : 'Start today’s race'} <span>{dailyResult ? '↗' : 'GO!'}</span></button>
-            <button className="secondary-button" onClick={() => setHowOpen(true)}>How to play <span>?</span></button>
-            <div className="brief-stat"><strong>03</strong><small>STOCKS · 01 PLAYER</small></div>
-          </div>
-          <footer className="brief-footer">NO REAL MONEY · JUST PIXEL-SIZED FINANCIAL ADVENTURE</footer>
-        </section>
+      {!session && entryPhase !== 'elevator' && (
+        <SkyscraperLanding onBegin={beginTrading} isEntering={entryPhase === 'entering'} />
       )}
 
-      {session && (
+      {entryPhase === 'elevator' && <ElevatorRide tickers={marketTickers} onExit={exitElevator} />}
+
+      {session && !entryPhase && (
         <section className="trading-app">
           <MarketHud session={session} value={portfolio} returnPercent={returnPercent} onHelp={() => setHowOpen(true)} />
-          <PixelWallStreet players={currentPlayers} tickers={raceTickers} />
+          <PixelWallStreet tickers={marketTickers} />
           <NewsTicker session={session} />
           <div className="market-content">
             <div className="section-heading watch-heading"><span>THREE DAILY STOCKS</span><span>CLICK TO PICK</span></div>
@@ -563,10 +483,10 @@ function App() {
               disabled={session.finished}
             />
             <footer className="trading-footer">
-              <span>{session.finished ? 'THE BELL HAS RUNG · NICE WORK, WALL STREET WIZARD' : 'SIMULATED PRICES · NO REAL MONEY INVOLVED'}</span>
+              <span>{session.finished ? 'MARKET CLOSED · NICE WORK, WALL STREET TRADER' : 'SIMULATED PRICES · NO REAL MONEY INVOLVED'}</span>
               <div>
                 {session.finished && <button onClick={() => setSession((current) => ({ ...current, showResults: true }))}>Watch Day Replay</button>}
-                {session.finished && <button onClick={() => setSession(null)}>Morning briefing</button>}
+                {session.finished && <button onClick={() => setSession(null)}>Portfolio elevator</button>}
                 <button onClick={() => setHowOpen(true)}>How to play</button>
                 {!session.finished && <button className="finish-day-button" onClick={() => setSession((current) => advanceSession(current, SESSION_MINUTES - 1, profile))}>Fast-forward to close →</button>}
               </div>
@@ -589,7 +509,6 @@ function App() {
         onFastForward={updateFastForward}
       />}
       {session?.finished && session.showResults && <ResultsModal result={session.result} dailyNumber={puzzleNumber} onClose={() => setSession((current) => ({ ...current, showResults: false }))} />}
-      {!session && dailyResult && showSavedResult && <ResultsModal result={dailyResult} dailyNumber={puzzleNumber} onClose={() => setShowSavedResult(false)} />}
     </main>
   )
 }

@@ -139,7 +139,7 @@ export const TICKERS = DEFAULT_SYMBOLS.map((symbol) => COMPANY_BY_SYMBOL.get(sym
 export const SESSION_MINUTES = 390
 export const STARTING_BALANCE = 10000
 export const SESSION_DURATION_MS = 120000
-const CACHE_PREFIX = 'bellrun-market-'
+const CACHE_PREFIX = 'wally-market-'
 const CACHE_VERSION = 3
 
 const NEWS = [
@@ -153,7 +153,7 @@ const NEWS = [
 const PREMARKET_HEADLINES = [
   'Chipmakers in focus as AI spending stays strong',
   'Investors watch for fresh auto delivery numbers',
-  'Tech shares steady before the opening bell',
+  'Tech shares steady before the opening trade',
 ]
 
 function createDailyNews(tickers) {
@@ -276,7 +276,7 @@ function readCache(dateKey, tickers) {
     if (!tickers.every((ticker) => cached.data.stocks[ticker.symbol]?.prices.length === SESSION_MINUTES)) return null
     return { ...cached.data, tickers }
   } catch (error) {
-    console.error('Unable to read cached BellRun market data.', error)
+    console.error('Unable to read cached WALLY market data.', error)
     return null
   }
 }
@@ -285,7 +285,7 @@ function writeCache(dateKey, tickers, data) {
   try {
     window.localStorage.setItem(cacheKey(dateKey, tickers), JSON.stringify({ version: CACHE_VERSION, data }))
   } catch (error) {
-    console.error('Unable to cache BellRun market data.', error)
+    console.error('Unable to cache WALLY market data.', error)
   }
 }
 

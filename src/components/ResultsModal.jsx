@@ -99,7 +99,7 @@ export default function ResultsModal({ result, dailyNumber, onClose }) {
   const benchmarkHistory = result.benchmarkHistory || []
   const alpha = result.returnPercent - result.benchmarkReturnPercent
   const gameLabel = `#${dailyNumber}`
-  const share = `BellRun ${gameLabel} 🔔\n${player.name} · ${formatCurrency(result.finalBalance)} (${result.returnPercent >= 0 ? '+' : ''}${result.returnPercent.toFixed(1)}%)\n${alpha >= 0 ? `📈 Beat Equal Split by +${alpha.toFixed(1)}%` : `📉 Equal Split beat you by ${Math.abs(alpha).toFixed(1)}%`}`
+  const share = `WALLY ${gameLabel} 📈\n${player.name} · ${formatCurrency(result.finalBalance)} (${result.returnPercent >= 0 ? '+' : ''}${result.returnPercent.toFixed(1)}%)\n${alpha >= 0 ? `📈 Beat Equal Split by +${alpha.toFixed(1)}%` : `📉 Equal Split beat you by ${Math.abs(alpha).toFixed(1)}%`}`
 
   useEffect(() => {
     let active = true
@@ -123,7 +123,7 @@ export default function ResultsModal({ result, dailyNumber, onClose }) {
       setShareError('')
       window.setTimeout(() => setCopied(false), 1800)
     } catch (error) {
-      console.error('Unable to copy the BellRun result to the clipboard.', error)
+      console.error('Unable to copy the WALLY result to the clipboard.', error)
       setShareError('Could not copy the result. Check clipboard permissions and try again.')
     }
   }
@@ -135,7 +135,7 @@ export default function ResultsModal({ result, dailyNumber, onClose }) {
     <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <section className="modal-card results-modal" role="dialog" aria-modal="true" aria-labelledby="results-title">
         <button className="modal-close" onClick={onClose} aria-label="Close results">×</button>
-        <div className="modal-eyebrow">THE CLOSING BELL · {replayClock}</div>
+        <div className="modal-eyebrow">MARKET CLOSE · {replayClock}</div>
         <h2 id="results-title">Your money <span>day.</span></h2>
         <p className="results-subtitle">Watch your portfolio move from 9:30 AM to 4:00 PM.</p>
         <MoneyChart players={players} benchmarkHistory={benchmarkHistory} progress={replay.progress} />

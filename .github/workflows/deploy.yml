@@ -1,4 +1,4 @@
-name: Deploy BellRun to GitHub Pages
+name: Deploy WALLY to GitHub Pages
 
 on:
   push:

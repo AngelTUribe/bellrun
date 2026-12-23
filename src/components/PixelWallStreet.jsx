@@ -1,6 +1,4 @@
 import { useEffect, useRef } from 'react'
-import PixelAvatar from './PixelAvatar.jsx'
-import { DEFAULT_AVATAR } from '../utils/avatar.js'
 
 const WIDTH = 600
 const HEIGHT = 210
@@ -104,26 +102,18 @@ function drawScene(ctx, time, tickers, replayProgress, mood) {
   ctx.textAlign = 'left'
   ctx.fillText(marketMinute == null ? 'LIVE MARKET' : `${Math.floor(marketMinute / 389 * 390) + 1}/390 MIN`, 9, 18)
   ctx.textAlign = 'right'
-  ctx.fillText(marketMinute == null ? 'CLOSING BELL 4:00 PM' : marketMinute >= 389 ? '4:00 PM' : 'MARKET REPLAY', WIDTH - 9, 18)
+  ctx.fillText(marketMinute == null ? 'MARKET CLOSE 4:00 PM' : marketMinute >= 389 ? '4:00 PM' : 'MARKET REPLAY', WIDTH - 9, 18)
 }
 
-export default function PixelWallStreet({ players = [], tickers = [], replayProgress = null, className = '' }) {
+export default function PixelWallStreet({ tickers = [], replayProgress = null, className = '' }) {
   const canvasRef = useRef(null)
-  const playersRef = useRef(players)
   const tickersRef = useRef(tickers)
   const progressRef = useRef(replayProgress)
-  const historyMinute = replayProgress == null ? -1 : Math.floor(replayProgress * 389)
-  const activePlayers = players.map((player) => {
-    const balance = replayProgress == null ? 0 : player.equityHistory?.[historyMinute] || 10000
-    const currentReturn = replayProgress == null ? player.currentReturn || 0 : ((balance / 10000) - 1) * 100
-    return { ...player, currentReturn, position: Math.max(12, Math.min(88, 50 + currentReturn * 2.2)) }
-  })
 
   useEffect(() => {
-    playersRef.current = players
     tickersRef.current = tickers
     progressRef.current = replayProgress
-  }, [players, tickers, replayProgress])
+  }, [tickers, replayProgress])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -134,11 +124,7 @@ export default function PixelWallStreet({ players = [], tickers = [], replayProg
     let active = true
     const draw = (time) => {
       if (!active) return
-      const activePlayers = playersRef.current
-      const minute = progressRef.current == null ? -1 : Math.floor(progressRef.current * 389)
-      const savedReturn = activePlayers[0]?.currentReturn || 0
-      const replayReturn = minute >= 0 ? (((activePlayers[0]?.equityHistory?.[minute] || 10000) / 10000) - 1) * 100 : savedReturn
-      drawScene(context, time, tickersRef.current, progressRef.current, replayReturn)
+      drawScene(context, time, tickersRef.current, progressRef.current, 0)
       frame = window.requestAnimationFrame(draw)
     }
     frame = window.requestAnimationFrame(draw)
@@ -150,13 +136,7 @@ export default function PixelWallStreet({ players = [], tickers = [], replayProg
 
   return (
     <div className={`pixel-wall-street${className ? ` ${className}` : ''}`}>
-      <canvas ref={canvasRef} width={WIDTH} height={HEIGHT} role="img" aria-label="Pixel-art Wall Street with the player's character" />
-      {activePlayers.map((player) => (
-        <div className="street-player" key={player.id} style={{ left: `${player.position}%` }}>
-          <div className="street-player-label">{player.name} {player.currentReturn >= 0 ? '+' : ''}{player.currentReturn.toFixed(1)}%</div>
-          <PixelAvatar avatarConfig={player.avatarConfig || DEFAULT_AVATAR} size={49} />
-        </div>
-      ))}
+      <canvas ref={canvasRef} width={WIDTH} height={HEIGHT} role="img" aria-label="Pixel-art Wall Street market scene" />
     </div>
   )
 }

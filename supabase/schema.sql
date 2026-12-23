@@ -171,4 +171,15 @@ to authenticated
 using (auth.uid() = user_id)
 with check (auth.uid() = user_id);
 
+grant usage on schema public to authenticated;
+grant select, insert, update on table public.profiles to authenticated;
+grant select, insert on table public.groups to authenticated;
+grant select on table public.group_members to authenticated;
+grant select, insert, update on table public.daily_runs to authenticated;
+
+revoke all on function public.is_group_member(uuid) from public, anon;
+revoke all on function public.shares_group_with(uuid) from public, anon;
+revoke all on function public.join_group_by_invite(text) from public, anon;
+grant execute on function public.is_group_member(uuid) to authenticated;
+grant execute on function public.shares_group_with(uuid) to authenticated;
 grant execute on function public.join_group_by_invite(text) to authenticated;

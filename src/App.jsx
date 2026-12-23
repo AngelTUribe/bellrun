@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import CharacterModal from './components/CharacterModal.jsx'
+import { useEffect, useMemo, useState } from 'react'
+import AuthModal from './components/AuthModal.jsx'
 import ElevatorWorld from './components/ElevatorWorld.jsx'
+import GroupStandings from './components/GroupStandings.jsx'
+import GroupsModal from './components/GroupsModal.jsx'
 import Header from './components/Header.jsx'
 import HowToPlayModal from './components/HowToPlayModal.jsx'
 import PixelSkylineBg from './components/PixelSkylineBg.jsx'
-import ResultsModal from './components/ResultsModal.jsx'
+import { createGroup, joinGroup, loadGroups, loadGroupStandings, loadProfile, saveProfile, upsertDailyRun } from './lib/groups.js'
+import { supabase } from './lib/supabase.js'
 import {
   benchmarkValue,
   cacheMarketDay,
@@ -12,41 +15,30 @@ import {
   generateMarketDay,
   getCachedMarketDay,
   getDailyTickers,
+  loadLiveMarketDay,
   loadMarketDay,
   marketTime,
   SESSION_DURATION_MS,
   SESSION_MINUTES,
   STARTING_BALANCE,
 } from './utils/marketData.js'
-import { DEFAULT_AVATAR } from './utils/avatar.js'
 import { setElevatorSoundMuted } from './utils/elevatorSound.js'
+import { easternDateKey, marketClockState, previousTradingDate } from './utils/marketClock.js'
 import './App.css'
 
 const API_KEY_STORAGE = 'wally-twelve-data-key'
-const FAST_FORWARD_KEY = 'wally-fast-forward'
-const ELEVATOR_SOUND_MUTED_KEY = 'wally-elevator-sound-muted'
-const PROFILE_STORAGE_KEY = 'wally-player-profile'
-const PLAYERS_STORAGE_KEY = 'wally-players'
-const SESSION_VERSION = 2
-const FAST_SESSION_DURATION_MS = 15000
+const SOUND_MUTED_STORAGE = 'wally-elevator-sound-muted'
+const DISPLAY_NAME_STORAGE = 'wally-display-name'
+const ACTIVE_GROUP_STORAGE = 'wally-active-group'
+const MODE_STORAGE = 'wally-play-mode'
+const SESSION_VERSION = 3
 
-function localDateKey(date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-}
+const MARKET_DAY_CACHE = new Map()
 
 function readStorage(key, fallback) {
   try {
-    let stored = window.localStorage.getItem(key)
-    if (stored == null) {
-      const oldKey = legacyStorageKey(key)
-      const legacy = oldKey ? window.localStorage.getItem(oldKey) : null
-      if (legacy != null) {
-        window.localStorage.setItem(key, legacy)
-        window.localStorage.removeItem(oldKey)
-        stored = legacy
-      }
-    }
-    return stored ? JSON.parse(stored) : fallback
+    const stored = window.localStorage.getItem(key)
+    return stored == null ? fallback : JSON.parse(stored)
   } catch (error) {
     console.error(`Unable to read Wally storage key "${key}".`, error)
     return fallback
@@ -61,59 +53,9 @@ function writeStorage(key, value) {
   }
 }
 
-function removeStorage(key) {
-  try {
-    window.localStorage.removeItem(key)
-    const oldKey = legacyStorageKey(key)
-    if (oldKey) window.localStorage.removeItem(oldKey)
-  } catch (error) {
-    console.error(`Unable to clear Wally storage key "${key}".`, error)
-  }
-}
-
-function migrateLegacyStorage() {
-  try {
-    const oldKeys = Object.keys(window.localStorage).filter((key) => key.startsWith('bellrun-'))
-    oldKeys.forEach((oldKey) => {
-      const newKey = oldKey.replace(/^bellrun-/, 'wally-')
-      const value = window.localStorage.getItem(oldKey)
-      if (value == null) return
-      if (window.localStorage.getItem(newKey) == null) {
-        window.localStorage.setItem(newKey, value)
-      }
-      if (window.localStorage.getItem(newKey) != null) window.localStorage.removeItem(oldKey)
-    })
-  } catch (error) {
-    console.error('Unable to migrate older Wally browser data.', error)
-  }
-}
-
-if (typeof window !== 'undefined') migrateLegacyStorage()
-
-function legacyStorageKey(key) {
-  const directKeys = {
-    'wally-twelve-data-key': 'bellrun-twelve-data-key',
-    'wally-fast-forward': 'bellrun-fast-forward',
-    'wally-player-profile': 'bellrun-player-profile',
-    'wally-players': 'bellrun-players',
-  }
-  if (directKeys[key]) return directKeys[key]
-  if (key.startsWith('wally-session-market-')) return key.replace('wally-session-market-', 'bellrun-session-market-')
-  if (key.startsWith('wally-session-v2-')) return key.replace('wally-session-v2-', 'bellrun-session-v2-')
-  if (key.startsWith('wally-result-')) return key.replace('wally-result-', 'bellrun-result-')
-  return null
-}
-
 function readApiKey() {
   try {
-    let apiKey = window.localStorage.getItem(API_KEY_STORAGE)
-    const legacy = window.localStorage.getItem('bellrun-twelve-data-key')
-    if (!apiKey && legacy) {
-      window.localStorage.setItem(API_KEY_STORAGE, legacy)
-      window.localStorage.removeItem('bellrun-twelve-data-key')
-      apiKey = legacy
-    }
-    return apiKey || import.meta.env.VITE_TWELVE_DATA_KEY || ''
+    return window.localStorage.getItem(API_KEY_STORAGE) || import.meta.env.VITE_TWELVE_DATA_KEY || ''
   } catch (error) {
     console.error('Unable to read the Wally Twelve Data key.', error)
     return import.meta.env.VITE_TWELVE_DATA_KEY || ''
@@ -121,58 +63,38 @@ function readApiKey() {
 }
 
 function formatLongDate(date) {
-  return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(date)
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'America/New_York',
+  }).format(date)
 }
 
-function sessionStorageKey(dateKey) {
-  return `wally-session-v2-${dateKey}`
+function formatFloor(floor) {
+  return floor < 0 ? `B${Math.abs(floor)}` : `FL ${floor}`
 }
 
-function marketSnapshotKey(dateKey, symbols) {
-  return `wally-session-market-${dateKey}-${[...symbols].sort().join('-')}`
+function sessionStorageKey(mode, tradeDate) {
+  return `wally-session-v${SESSION_VERSION}-${mode}-${tradeDate}`
 }
 
-function restoreSession(dateKey, market, profile) {
-  const saved = readStorage(sessionStorageKey(dateKey), null)
-  if (!saved || saved.version !== SESSION_VERSION || saved.dateKey !== dateKey || !saved.session) return null
-  const symbols = market.tickers.map((ticker) => ticker.symbol)
-  if (!Array.isArray(saved.symbols) || saved.symbols.length !== symbols.length || saved.symbols.some((symbol, index) => symbol !== symbols[index])) return null
-  const savedMarket = readStorage(marketSnapshotKey(dateKey, symbols), null)
-  const savedMarketSymbols = savedMarket?.tickers?.map((ticker) => ticker.symbol)
-  const marketIsValid = Boolean(savedMarket?.stocks)
-    && savedMarketSymbols?.length === symbols.length
-    && savedMarketSymbols.every((symbol, index) => symbol === symbols[index])
-    && symbols.every((symbol) => savedMarket.stocks[symbol]?.prices.length === SESSION_MINUTES)
-  const restoredSession = {
-    ...saved.session,
-    market: marketIsValid ? savedMarket : market,
-    player: saved.session.player || profile,
-    trades: Array.isArray(saved.session.trades) ? saved.session.trades : [],
-    tradingLocked: Boolean(saved.session.tradingLocked),
+function marketSnapshotKey(tradeDate, symbols) {
+  return `wally-session-market-${tradeDate}-${[...symbols].sort().join('-')}`
+}
+
+function marketDayForDate(dateKey) {
+  if (!MARKET_DAY_CACHE.has(dateKey)) {
+    const tickers = getDailyTickers(dateKey, 3)
+    MARKET_DAY_CACHE.set(dateKey, getCachedMarketDay(dateKey, tickers) || generateMarketDay(dateKey, tickers))
   }
-  if (restoredSession.finished && !Array.isArray(restoredSession.result?.players)) {
-    restoredSession.result = makeResult(
-      restoredSession.market,
-      restoredSession.cash,
-      restoredSession.minute,
-      restoredSession.history || [],
-      restoredSession.tradesUsed || 0,
-      restoredSession.player,
-    )
-  }
-  return restoredSession
-}
-
-function getDailyResult(dateKey) {
-  const result = readStorage(`wally-result-${dateKey}`, null)
-  return result?.version === SESSION_VERSION && Array.isArray(result.players) ? result : null
+  return MARKET_DAY_CACHE.get(dateKey)
 }
 
 function portfolioValue(cash, holdings, market, minute) {
-  return market.tickers.reduce((total, ticker) => {
-    const shares = holdings[ticker.symbol]?.shares || 0
-    return total + shares * market.stocks[ticker.symbol].prices[minute]
-  }, cash)
+  return market.tickers.reduce((total, ticker) => (
+    total + (holdings[ticker.symbol]?.shares || 0) * market.stocks[ticker.symbol].prices[minute]
+  ), cash)
 }
 
 function makeEquityHistory(history) {
@@ -187,36 +109,62 @@ function makeEquityHistory(history) {
   })
 }
 
-function makePlayerRecord(profile, history) {
-  const savedProfile = profile || { id: 'local-player', name: 'YOU', avatarConfig: DEFAULT_AVATAR }
+function makePlayerRecord(player, history) {
+  const identity = player || { id: 'guest-player', name: 'GUEST' }
   const equityHistory = makeEquityHistory(history)
-  const currentValue = history[history.length - 1]?.portfolio || STARTING_BALANCE
+  const value = history[history.length - 1]?.portfolio || STARTING_BALANCE
   return {
-    id: savedProfile.id,
-    name: savedProfile.name,
-    avatarConfig: savedProfile.avatarConfig || DEFAULT_AVATAR,
+    id: identity.id,
+    name: identity.name,
     equityHistory,
-    currentReturn: ((currentValue / STARTING_BALANCE) - 1) * 100,
+    currentReturn: ((value / STARTING_BALANCE) - 1) * 100,
   }
 }
 
-function upsertPlayer(players, player) {
-  return [...players.filter((entry) => entry.id !== player.id), player]
+function makeResult(session, finalBalance, history) {
+  const minute = session.minute
+  const benchmarkBalance = benchmarkValue(session.market, minute)
+  const returnPercent = ((finalBalance / STARTING_BALANCE) - 1) * 100
+  const benchmarkReturnPercent = ((benchmarkBalance / STARTING_BALANCE) - 1) * 100
+  return {
+    version: SESSION_VERSION,
+    mode: session.mode,
+    tradeDate: session.tradeDate,
+    finalBalance,
+    benchmarkBalance,
+    returnPercent,
+    benchmarkReturnPercent,
+    tradesUsed: session.tradesUsed,
+    history,
+    players: [makePlayerRecord(session.player, history)],
+    benchmarkHistory: Array.from({ length: SESSION_MINUTES }, (_, index) => benchmarkValue(session.market, index)),
+    tickers: session.market.tickers.map((ticker) => ({
+      symbol: ticker.symbol,
+      prices: session.market.stocks[ticker.symbol].prices,
+    })),
+  }
 }
 
-function makeSession(market, fastForward, player) {
-  const holdings = Object.fromEntries(market.tickers.map((ticker) => [ticker.symbol, { shares: 0, averagePrice: 0 }]))
+function makeSession(market, mode, tradeDate, player, minute = 0, reviewOnly = false) {
+  const holdings = Object.fromEntries(market.tickers.map(({ symbol }) => [symbol, { shares: 0, averagePrice: 0 }]))
   return {
     market,
+    mode,
+    tradeDate,
+    liveReviewOnly: mode === 'live' && reviewOnly,
     startedAt: Date.now(),
-    durationMs: fastForward ? FAST_SESSION_DURATION_MS : SESSION_DURATION_MS,
-    minute: 0,
+    durationMs: mode === 'quick' ? SESSION_DURATION_MS : null,
+    minute: Math.max(0, Math.min(SESSION_MINUTES - 1, minute)),
     cash: STARTING_BALANCE,
     holdings,
     tradesUsed: 0,
     trades: [],
     player,
-    history: [{ minute: 0, portfolio: STARTING_BALANCE, benchmark: STARTING_BALANCE }],
+    history: [{
+      minute: Math.max(0, Math.min(SESSION_MINUTES - 1, minute)),
+      portfolio: STARTING_BALANCE,
+      benchmark: benchmarkValue(market, Math.max(0, Math.min(SESSION_MINUTES - 1, minute))),
+    }],
     finished: false,
     tradingLocked: false,
     showResults: false,
@@ -224,43 +172,17 @@ function makeSession(market, fastForward, player) {
   }
 }
 
-function makeResult(market, cash, minute, history, tradesUsed, player) {
-  const finalBalance = cash
-  const benchmarkBalance = benchmarkValue(market, minute)
-  const returnPercent = ((finalBalance / STARTING_BALANCE) - 1) * 100
-  const benchmarkReturnPercent = ((benchmarkBalance / STARTING_BALANCE) - 1) * 100
-  return {
-    version: SESSION_VERSION,
-    finalBalance,
-    benchmarkBalance,
-    returnPercent,
-    benchmarkReturnPercent,
-    tradesUsed,
-    history,
-    players: [makePlayerRecord(player, history)],
-    benchmarkHistory: Array.from({ length: SESSION_MINUTES }, (_, index) => benchmarkValue(market, index)),
-    tickers: market.tickers.map((ticker) => ({ symbol: ticker.symbol, prices: market.stocks[ticker.symbol].prices })),
-  }
-}
-
-function advanceSession(session, targetMinute, playerProfile) {
+function advanceSession(session, targetMinute) {
   if (!session || session.finished || targetMinute <= session.minute) return session
-
   const minute = Math.min(targetMinute, SESSION_MINUTES - 1)
   const history = [...session.history]
   let finalBalance = session.cash
-  for (let current = session.minute + 1; current <= minute; current += 1) {
-    const portfolio = portfolioValue(session.cash, session.holdings, session.market, current)
-    history.push({
-      minute: current,
-      portfolio,
-      benchmark: benchmarkValue(session.market, current),
-    })
-    finalBalance = portfolio
+  for (let index = session.minute + 1; index <= minute; index += 1) {
+    finalBalance = portfolioValue(session.cash, session.holdings, session.market, index)
+    history.push({ minute: index, portfolio: finalBalance, benchmark: benchmarkValue(session.market, index) })
   }
-
   const finished = minute === SESSION_MINUTES - 1
-  const updated = {
+  const next = {
     ...session,
     minute,
     history,
@@ -268,42 +190,53 @@ function advanceSession(session, targetMinute, playerProfile) {
     tradingLocked: session.tradingLocked || finished,
     cash: finished ? finalBalance : session.cash,
     holdings: finished
-      ? Object.fromEntries(session.market.tickers.map((ticker) => [ticker.symbol, { shares: 0, averagePrice: 0 }]))
+      ? Object.fromEntries(session.market.tickers.map(({ symbol }) => [symbol, { shares: 0, averagePrice: 0 }]))
       : session.holdings,
   }
   if (finished) {
-    updated.result = makeResult(session.market, finalBalance, minute, history, session.tradesUsed, session.player || playerProfile)
-    updated.showResults = true
+    next.result = makeResult(session, finalBalance, history)
+    next.showResults = true
   }
-  return updated
+  return next
 }
 
-function SettingsModal({ apiValue, onApiChange, onApiSave, onClose, apiStatus, apiError, source, fastForward, onFastForward }) {
+function restoreSession(mode, tradeDate, market, player) {
+  const saved = readStorage(sessionStorageKey(mode, tradeDate), null)
+  if (!saved || saved.version !== SESSION_VERSION || !saved.session || saved.dateKey !== tradeDate) return null
+  const symbols = market.tickers.map(({ symbol }) => symbol)
+  if (!Array.isArray(saved.symbols) || saved.symbols.some((symbol, index) => symbol !== symbols[index])) return null
+  const marketSnapshot = readStorage(marketSnapshotKey(tradeDate, symbols), null)
+  const snapshotValid = symbols.every((symbol) => marketSnapshot?.stocks?.[symbol]?.prices?.length === SESSION_MINUTES)
+  const session = {
+    ...saved.session,
+    mode,
+    tradeDate,
+    market: snapshotValid ? marketSnapshot : market,
+    player: saved.session.player || player,
+    trades: Array.isArray(saved.session.trades) ? saved.session.trades : [],
+    tradingLocked: Boolean(saved.session.tradingLocked),
+  }
+  if (session.finished && !session.result) session.result = makeResult(session, session.cash, session.history || [])
+  return session
+}
+
+function SettingsModal({ apiValue, onApiChange, onApiSave, onClose, apiStatus, apiError, source }) {
   return (
     <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <section className="modal-card settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
         <button className="modal-close" onClick={onClose} aria-label="Close settings">×</button>
-        <div className="modal-eyebrow">ARCADE SETTINGS</div>
-        <h2 id="settings-title">Tune your<br /><span>trading day.</span></h2>
-        <label className="setting-toggle">
-          <input type="checkbox" checked={fastForward} onChange={(event) => onFastForward(event.target.checked)} />
-          <span className="toggle-track" aria-hidden="true"><i /></span>
-          <span><b>FAST-FORWARD / DEMO MODE</b><small>Play the full market day in 15 seconds.</small></span>
-        </label>
+        <div className="modal-eyebrow">MARKET SETTINGS</div>
+        <h2 id="settings-title">Choose your<br /><span>price source.</span></h2>
         <label className="api-label" htmlFor="api-key">OPTIONAL TWELVE DATA API KEY</label>
         <input id="api-key" className="api-input" type="password" autoComplete="off" placeholder="Paste API key" value={apiValue} onChange={(event) => onApiChange(event.target.value)} />
-        <div className="api-status"><span className={`status-dot ${apiStatus === 'loading' ? 'status-loading' : source === 'Twelve Data' ? 'status-live' : ''}`} />{apiStatus === 'loading' ? 'Fetching today’s 1-minute candles…' : source === 'Twelve Data' ? 'Using cached Twelve Data prices.' : 'Seeded market is ready to play.'}</div>
+        <div className="api-status"><span className={`status-dot ${apiStatus === 'loading' ? 'status-loading' : source === 'Twelve Data' ? 'status-live' : ''}`} />{apiStatus === 'loading' ? 'Loading market candles…' : source === 'Twelve Data' ? 'Twelve Data prices are connected.' : 'Simulated prices are ready to play.'}</div>
         {apiError && <p className="api-error" role="alert">{apiError}</p>}
-        <button className="primary-button modal-action" onClick={onApiSave} disabled={apiStatus === 'loading'}>{apiStatus === 'loading' ? 'Fetching data…' : 'Save market data key'} <span>→</span></button>
+        <button className="primary-button modal-action" onClick={onApiSave} disabled={apiStatus === 'loading'}>{apiStatus === 'loading' ? 'Loading…' : 'Save price source'} <span>→</span></button>
         <button className="text-button" onClick={onClose}>Done</button>
-        <p className="settings-note">Your API key stays in this browser. Requests go directly to Twelve Data.</p>
+        <p className="settings-note">Your key stays in this browser. Requests go directly to Twelve Data.</p>
       </section>
     </div>
   )
-}
-
-function formatFloor(floor) {
-  return floor < 0 ? `B${Math.abs(floor)}` : `FL ${floor}`
 }
 
 function NewsTicker({ session }) {
@@ -311,164 +244,355 @@ function NewsTicker({ session }) {
   return (
     <div className="floating-news">
       <span>WALLY WIRE</span>
-      <b>{latest ? marketTime(latest.minute) : '9:30 AM'}</b>
-      <p>{latest?.headline || 'The bell rings. Pick a stock and ride the elevator.'}</p>
+      <b>{session.liveReviewOnly || session.finished ? '4:00 PM' : marketTime(session.minute)}</b>
+      <p>{latest?.headline || 'The bell rings. Choose a stock and ride the elevator.'}</p>
     </div>
   )
 }
 
 function App() {
-  const today = useMemo(() => new Date(), [])
-  const dateKey = useMemo(() => localDateKey(today), [today])
-  const puzzleNumber = useMemo(() => dailyNumber(dateKey), [dateKey])
-  const dailyTickers = useMemo(() => getDailyTickers(dateKey, 3), [dateKey])
-  const fallbackMarket = useMemo(
-    () => getCachedMarketDay(dateKey, dailyTickers) || generateMarketDay(dateKey, dailyTickers),
-    [dateKey, dailyTickers],
-  )
+  const [now, setNow] = useState(() => Date.now())
+  const today = new Date(now)
+  const dateKey = easternDateKey(today)
+  const quickTradeDate = previousTradingDate(dateKey)
+  const puzzleNumber = dailyNumber(dateKey)
+  const fallbackMarket = marketDayForDate(dateKey)
+  const fallbackQuickMarket = marketDayForDate(quickTradeDate)
+  const initialMode = readStorage(MODE_STORAGE, 'quick') === 'live' ? 'live' : 'quick'
+  const [mode, setMode] = useState(initialMode)
+  const initialDate = initialMode === 'quick' ? quickTradeDate : dateKey
+  const initialMarket = initialMode === 'quick' ? fallbackQuickMarket : fallbackMarket
+  const initialDisplayName = readStorage(DISPLAY_NAME_STORAGE, '')
+  const initialPlayer = { id: 'guest-player', name: initialDisplayName || 'GUEST' }
   const [market, setMarket] = useState(fallbackMarket)
+  const [quickMarket, setQuickMarket] = useState(fallbackQuickMarket)
   const [apiKey, setApiKey] = useState(readApiKey)
   const [apiDraft, setApiDraft] = useState(readApiKey)
-  const [apiStatus, setApiStatus] = useState(() => readApiKey() && fallbackMarket.source !== 'Twelve Data' ? 'loading' : 'idle')
+  const [apiStatus, setApiStatus] = useState(() => readApiKey() ? 'loading' : 'idle')
   const [apiReload, setApiReload] = useState(0)
   const [apiError, setApiError] = useState('')
-  const [fastForward, setFastForward] = useState(() => readStorage(FAST_FORWARD_KEY, false))
-  const [soundMuted, setSoundMuted] = useState(() => readStorage(ELEVATOR_SOUND_MUTED_KEY, false))
+  const [soundMuted, setSoundMuted] = useState(() => readStorage(SOUND_MUTED_STORAGE, false))
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [howOpen, setHowOpen] = useState(false)
   const [chartOpen, setChartOpen] = useState(false)
-  const [profile, setProfile] = useState(() => readStorage(PROFILE_STORAGE_KEY, null))
-  const [players, setPlayers] = useState(() => readStorage(PLAYERS_STORAGE_KEY, []))
-  const [creatorOpen, setCreatorOpen] = useState(false)
-  const [rideAfterCharacterSave, setRideAfterCharacterSave] = useState(false)
+  const [displayName, setDisplayName] = useState(initialDisplayName)
+  const [authUser, setAuthUser] = useState(null)
+  const [authReady, setAuthReady] = useState(() => !supabase)
+  const [authOpen, setAuthOpen] = useState(false)
+  const [authNotice, setAuthNotice] = useState('')
+  const [groupsOpen, setGroupsOpen] = useState(false)
+  const [groups, setGroups] = useState([])
+  const [activeGroupId, setActiveGroupId] = useState(() => readStorage(ACTIVE_GROUP_STORAGE, ''))
+  const [standingRows, setStandingRows] = useState([])
+  const [groupError, setGroupError] = useState('')
   const [isEntering, setIsEntering] = useState(false)
   const [handoffActive, setHandoffActive] = useState(false)
-  const [session, setSession] = useState(() => restoreSession(dateKey, fallbackMarket, readStorage(PROFILE_STORAGE_KEY, null)))
-  const [selectedTicker, setSelectedTicker] = useState(dailyTickers[0].symbol)
-  const [showSavedResult, setShowSavedResult] = useState(false)
-  const dailyResult = getDailyResult(dateKey)
+  const [nameRequired, setNameRequired] = useState(false)
+  const [session, setSession] = useState(() => restoreSession(initialMode, initialDate, initialMarket, initialPlayer))
+  const [selectedTicker, setSelectedTicker] = useState(initialMarket.tickers[0].symbol)
+  const activeGroup = groups.find((group) => group.id === activeGroupId)
+  const marketState = marketClockState(today)
+  const hasSession = Boolean(session)
+  const selectedLiveMarket = market.dateKey === dateKey ? market : fallbackMarket
+  const selectedQuickMarket = quickMarket.dateKey === quickTradeDate ? quickMarket : fallbackQuickMarket
+  const sessionMode = session?.mode
   const sessionStartedAt = session?.startedAt
-  const sessionDurationMs = session?.durationMs
-  const sessionFinished = session?.finished
+  const sessionDuration = session?.durationMs
+  const sessionReviewOnly = Boolean(session?.liveReviewOnly)
+  const sessionFinished = Boolean(session?.finished)
+  const liveSessionDate = session?.tradeDate
+  const liveSessionTickers = session?.market?.tickers
+  const sessionPlayer = session?.player
+  const sessionHistory = session?.history
 
   useEffect(() => {
-    writeStorage(FAST_FORWARD_KEY, fastForward)
-  }, [fastForward])
+    const timer = window.setInterval(() => setNow(Date.now()), 5000)
+    return () => window.clearInterval(timer)
+  }, [])
 
   useEffect(() => {
-    writeStorage(ELEVATOR_SOUND_MUTED_KEY, soundMuted)
+    writeStorage(SOUND_MUTED_STORAGE, soundMuted)
     setElevatorSoundMuted(soundMuted)
   }, [soundMuted])
 
   useEffect(() => {
-    writeStorage(PLAYERS_STORAGE_KEY, players)
-  }, [players])
+    writeStorage(MODE_STORAGE, mode)
+  }, [mode])
 
   useEffect(() => {
-    if (!apiKey || market.source === 'Twelve Data') return undefined
-    let active = true
-    loadMarketDay(dateKey, apiKey, dailyTickers)
-      .then((data) => {
-        if (!active) return
-        setMarket(data)
-        setApiStatus(data.source === 'Twelve Data' ? 'ready' : 'idle')
-        setApiError('')
-      })
-      .catch((error) => {
-        if (!active) return
-        console.error('Unable to fetch Twelve Data market prices; using seeded simulation.', error)
-        setApiStatus('error')
-        setApiError(`${error.message} Wally is still playable with its seeded market.`)
-      })
-    return () => { active = false }
-  }, [apiKey, apiReload, dateKey, dailyTickers, market.source])
+    if (displayName.trim()) writeStorage(DISPLAY_NAME_STORAGE, displayName.trim().slice(0, 24))
+  }, [displayName])
 
   useEffect(() => {
-    if (market.source === 'simulation') cacheMarketDay(dateKey, dailyTickers, market)
-  }, [dateKey, dailyTickers, market])
-
-  useEffect(() => {
-    if (sessionStartedAt == null || sessionFinished) return undefined
-    const timer = window.setInterval(() => {
-      const elapsed = Date.now() - sessionStartedAt
-      const target = Math.min(SESSION_MINUTES - 1, Math.floor(elapsed / sessionDurationMs * (SESSION_MINUTES - 1)))
-      setSession((current) => advanceSession(current, target, profile))
-    }, 100)
-    return () => window.clearInterval(timer)
-  }, [sessionStartedAt, sessionDurationMs, sessionFinished, profile])
-
-  useEffect(() => {
-    const key = sessionStorageKey(dateKey)
-    if (!session) {
-      removeStorage(key)
-      return
+    if (!supabase) {
+      return undefined
     }
+    let active = true
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (!active) return
+      if (error) {
+        console.error('Unable to restore the Wally sign-in session.', error)
+        setGroupError(error.message)
+      }
+      setAuthUser(data.session?.user || null)
+      setAuthReady(true)
+    }).catch((error) => {
+      if (!active) return
+      console.error('Unable to restore the Wally sign-in session.', error)
+      setGroupError(error.message)
+      setAuthReady(true)
+    })
+    const { data } = supabase.auth.onAuthStateChange((_event, authSession) => {
+      setAuthUser(authSession?.user || null)
+      setAuthReady(true)
+    })
+    return () => {
+      active = false
+      data.subscription.unsubscribe()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!authUser) return undefined
+    let active = true
+    loadProfile(authUser.id).then((profile) => {
+      if (active && profile?.display_name) setDisplayName(profile.display_name)
+    }).catch((error) => {
+      if (!active) return
+      console.error('Unable to load the Wally display name.', error)
+      setGroupError(error.message)
+    })
+    return () => { active = false }
+  }, [authUser])
+
+  useEffect(() => {
+    if (!authUser || !displayName.trim()) return undefined
+    const timer = window.setTimeout(() => {
+      saveProfile(authUser.id, displayName).catch((error) => {
+        console.error('Unable to sync the Wally display name.', error)
+        setGroupError(error.message)
+      })
+    }, 700)
+    return () => window.clearTimeout(timer)
+  }, [authUser, displayName])
+
+  useEffect(() => {
+    if (!apiKey) return undefined
+    let active = true
+    Promise.allSettled([
+      loadLiveMarketDay(dateKey, apiKey, getDailyTickers(dateKey, 3)),
+      loadMarketDay(quickTradeDate, apiKey, getDailyTickers(quickTradeDate, 3)),
+    ]).then(([liveResult, quickResult]) => {
+      if (!active) return
+      if (liveResult.status === 'fulfilled') setMarket(liveResult.value)
+      else {
+        console.error('Unable to refresh live Twelve Data prices; using simulated prices.', liveResult.reason)
+        setApiError(`${liveResult.reason.message} Live play remains available with simulated prices.`)
+      }
+      if (quickResult.status === 'fulfilled') setQuickMarket(quickResult.value)
+      else {
+        console.error('Unable to fetch previous-session prices; using simulated prices.', quickResult.reason)
+        setApiError((current) => current || `${quickResult.reason.message} Quick Replay remains available with simulated prices.`)
+      }
+      setApiStatus(liveResult.status === 'fulfilled' || quickResult.status === 'fulfilled' ? 'ready' : 'error')
+      if (liveResult.status === 'fulfilled' && quickResult.status === 'fulfilled') setApiError('')
+    })
+    return () => { active = false }
+  }, [apiKey, apiReload, dateKey, quickTradeDate])
+
+  useEffect(() => {
+    if (market.dateKey === dateKey && market.source === 'simulation') {
+      cacheMarketDay(dateKey, getDailyTickers(dateKey, 3), market)
+    }
+  }, [dateKey, market])
+
+  useEffect(() => {
+    if (quickMarket.dateKey === quickTradeDate && quickMarket.source === 'simulation') {
+      cacheMarketDay(quickTradeDate, getDailyTickers(quickTradeDate, 3), quickMarket)
+    }
+  }, [quickTradeDate, quickMarket])
+
+  useEffect(() => {
+    if (sessionMode !== 'live' || sessionFinished || sessionReviewOnly || !apiKey || !liveSessionDate || !liveSessionTickers) return undefined
+    let active = true
+    const refresh = () => {
+      if (!marketClockState(new Date()).isOpen) return
+      loadLiveMarketDay(liveSessionDate, apiKey, liveSessionTickers).then((freshMarket) => {
+        if (!active) return
+        setSession((current) => (
+          current?.mode === 'live' && current.tradeDate === liveSessionDate
+            ? { ...current, market: freshMarket }
+            : current
+        ))
+      }).catch((error) => {
+        if (!active) return
+        console.error('Unable to refresh live market quotes.', error)
+        setApiError(`${error.message} The last available prices remain in use.`)
+      })
+    }
+    refresh()
+    const timer = window.setInterval(refresh, 60000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [sessionMode, sessionFinished, sessionReviewOnly, liveSessionDate, liveSessionTickers, apiKey])
+
+  useEffect(() => {
+    if (!hasSession || sessionFinished || (sessionMode === 'live' && sessionReviewOnly)) return undefined
+    const interval = sessionMode === 'quick' ? 100 : 1000
+    const timer = window.setInterval(() => {
+      if (sessionMode === 'quick') {
+        const progress = Math.min(1, (Date.now() - sessionStartedAt) / sessionDuration)
+        const target = Math.min(SESSION_MINUTES - 1, Math.floor(progress * (SESSION_MINUTES - 1)))
+        setSession((current) => advanceSession(current, target))
+        return
+      }
+      const clock = marketClockState(new Date())
+      const target = clock.isOpen
+        ? Math.min(SESSION_MINUTES - 2, clock.minute)
+        : clock.isAfterClose ? SESSION_MINUTES - 1 : null
+      if (target !== null) setSession((current) => advanceSession(current, target))
+    }, interval)
+    return () => window.clearInterval(timer)
+  }, [hasSession, sessionMode, sessionStartedAt, sessionDuration, sessionFinished, sessionReviewOnly])
+
+  useEffect(() => {
+    if (!session) return
+    const symbols = session.market.tickers.map(({ symbol }) => symbol)
+    writeStorage(marketSnapshotKey(session.tradeDate, symbols), session.market)
     const snapshot = {
+      mode: session.mode,
+      tradeDate: session.tradeDate,
       startedAt: session.startedAt,
       durationMs: session.durationMs,
+      liveReviewOnly: session.liveReviewOnly,
       minute: session.minute,
       cash: session.cash,
       holdings: session.holdings,
       tradesUsed: session.tradesUsed,
       trades: session.trades,
-      player: session.player || profile,
+      player: session.player,
       history: session.history,
       finished: session.finished,
       tradingLocked: session.tradingLocked,
       showResults: session.showResults,
       result: session.result,
     }
-    writeStorage(key, {
+    writeStorage(sessionStorageKey(session.mode, session.tradeDate), {
       version: SESSION_VERSION,
-      dateKey,
-      symbols: session.market.tickers.map((ticker) => ticker.symbol),
+      dateKey: session.tradeDate,
+      symbols,
       session: snapshot,
     })
-    if (session.finished && session.result) writeStorage(`wally-result-${dateKey}`, session.result)
-  }, [session, dateKey, profile])
+    if (session.finished && session.result) {
+      writeStorage(`wally-result-${session.mode}-${session.tradeDate}`, session.result)
+    }
+  }, [session])
 
   useEffect(() => {
-    if (!session || settingsOpen || howOpen || session.finished) return undefined
-    const onKeyDown = (event) => {
-      if (/^[1-3]$/.test(event.key)) {
-        event.preventDefault()
-        const ticker = session.market.tickers[Number(event.key) - 1]
-        if (ticker) setSelectedTicker(ticker.symbol)
+    if (session?.mode !== 'live' || !session || !authUser || !supabase) return undefined
+    const value = portfolioValue(session.cash, session.holdings, session.market, session.minute)
+    const pnlPercent = ((value / STARTING_BALANCE) - 1) * 100
+    const timer = window.setTimeout(() => {
+      upsertDailyRun({
+        user_id: authUser.id,
+        mode: 'live',
+        trade_date: session.tradeDate,
+        allocations: { holdings: session.holdings, cash: session.cash, trading_locked: session.tradingLocked },
+        current_value: value,
+        current_floor: Math.round((value - STARTING_BALANCE) / 10),
+        pnl_percent: pnlPercent,
+      }).catch((error) => {
+        console.error('Unable to sync this live market run to the group.', error)
+        setGroupError(error.message || 'Could not sync your live group position.')
+      })
+    }, 900)
+    return () => window.clearTimeout(timer)
+  }, [session, authUser])
+
+  useEffect(() => {
+    if (!authReady || !authUser || !supabase) return undefined
+    let active = true
+    loadGroups(authUser.id).then((loaded) => {
+      if (!active) return
+      setGroups(loaded)
+      setActiveGroupId((selectedId) => loaded.some((group) => group.id === selectedId) ? selectedId : loaded[0]?.id || '')
+    }).catch((error) => {
+      if (!active) return
+      console.error('Unable to load Wally groups.', error)
+      setGroupError(error.message || 'Unable to load your groups.')
+    })
+    return () => { active = false }
+  }, [authReady, authUser])
+
+  useEffect(() => {
+    writeStorage(ACTIVE_GROUP_STORAGE, activeGroupId)
+  }, [activeGroupId])
+
+  useEffect(() => {
+    if (!authReady) return undefined
+    const params = new URLSearchParams(window.location.search)
+    const inviteFromUrl = params.get('group')
+    if (inviteFromUrl) {
+      try { window.sessionStorage.setItem('wally-pending-group-invite', inviteFromUrl) } catch (error) {
+        console.error('Unable to save the pending group invite.', error)
       }
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [session, settingsOpen, howOpen])
-
-  const startDaily = useCallback(() => {
-    if (!profile) {
-      setCreatorOpen(true)
-      return
+    let inviteCode = ''
+    try { inviteCode = window.sessionStorage.getItem('wally-pending-group-invite') || '' } catch (error) {
+      console.error('Unable to read the pending group invite.', error)
     }
-    if (getDailyResult(dateKey)) {
-      setShowSavedResult(true)
-      return
+    if (!inviteCode) return undefined
+    if (!authUser) {
+      const prompt = window.setTimeout(() => {
+        setAuthNotice('Sign in or create an account to join your friend’s group.')
+        setAuthOpen(true)
+      }, 0)
+      return () => window.clearTimeout(prompt)
     }
-    setSelectedTicker(market.tickers[0].symbol)
-    setChartOpen(false)
-    writeStorage(marketSnapshotKey(dateKey, market.tickers.map((ticker) => ticker.symbol)), market)
-    setSession(makeSession(market, fastForward, profile))
-  }, [dateKey, fastForward, market, profile])
-  const startDailyRef = useRef(null)
+    let active = true
+    joinGroup(inviteCode).then(async (groupId) => {
+      const loaded = await loadGroups(authUser.id)
+      if (!active) return
+      const id = typeof groupId === 'string' ? groupId : groupId?.id
+      setGroups(loaded)
+      setActiveGroupId(loaded.find((group) => group.id === id)?.id || loaded[0]?.id || '')
+      window.sessionStorage.removeItem('wally-pending-group-invite')
+      const cleanUrl = new URL(window.location.href)
+      cleanUrl.searchParams.delete('group')
+      window.history.replaceState({}, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`)
+      setGroupError('')
+    }).catch((error) => {
+      if (!active) return
+      console.error('Unable to join the invited Wally group.', error)
+      setGroupError(error.message || 'Unable to join that group.')
+      setGroupsOpen(true)
+    })
+    return () => { active = false }
+  }, [authReady, authUser])
 
   useEffect(() => {
-    startDailyRef.current = startDaily
-  }, [startDaily])
-
-  useEffect(() => {
-    if (!isEntering) return undefined
-    const timer = window.setTimeout(() => {
-      startDailyRef.current?.()
-      setIsEntering(false)
-      setHandoffActive(true)
-    }, 3200)
-    return () => window.clearTimeout(timer)
-  }, [isEntering])
+    if (!authUser || !activeGroupId || mode !== 'live' || hasSession || !supabase) return undefined
+    let active = true
+    const refresh = () => {
+      loadGroupStandings(activeGroupId, dateKey).then((rows) => {
+        if (!active) return
+        setStandingRows(rows)
+        setGroupError('')
+      }).catch((error) => {
+        if (!active) return
+        console.error('Unable to refresh live group standings.', error)
+        setGroupError(error.message || 'Unable to refresh group standings.')
+      })
+    }
+    refresh()
+    const timer = window.setInterval(refresh, 30000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [authUser, activeGroupId, mode, hasSession, dateKey])
 
   useEffect(() => {
     if (!handoffActive) return undefined
@@ -476,159 +600,97 @@ function App() {
     return () => window.clearTimeout(timer)
   }, [handoffActive])
 
-  function beginTrading() {
-    if (isEntering) return
-    if (!profile) {
-      setRideAfterCharacterSave(true)
-      setCreatorOpen(true)
-      return
+  useEffect(() => {
+    if (!session || settingsOpen || howOpen || authOpen || groupsOpen || session.finished) return undefined
+    const onKeyDown = (event) => {
+      if (!/^[1-3]$/.test(event.key)) return
+      const ticker = session.market.tickers[Number(event.key) - 1]
+      if (!ticker) return
+      event.preventDefault()
+      setSelectedTicker(ticker.symbol)
     }
-    if (getDailyResult(dateKey)) {
-      startDaily()
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [session, settingsOpen, howOpen, authOpen, groupsOpen])
+
+  function beginTrading() {
+    if (isEntering || session) return
+    if (!displayName.trim()) {
+      setNameRequired(true)
+      document.getElementById('guest-display-name')?.focus()
       return
     }
     setIsEntering(true)
+    window.setTimeout(() => {
+      startGame()
+      setIsEntering(false)
+      setHandoffActive(true)
+    }, 3200)
   }
 
-  function saveCharacter(nextProfile) {
-    setProfile(nextProfile)
-    writeStorage(PROFILE_STORAGE_KEY, nextProfile)
-    setPlayers((current) => upsertPlayer(current, makePlayerRecord(nextProfile, session?.history || [{ minute: 0, portfolio: STARTING_BALANCE }])))
-    setSession((current) => current ? { ...current, player: nextProfile } : current)
-    setCreatorOpen(false)
-    if (rideAfterCharacterSave) {
-      setRideAfterCharacterSave(false)
-      setIsEntering(true)
+  function startGame() {
+    const selectedMarket = mode === 'quick' ? selectedQuickMarket : selectedLiveMarket
+    const tradeDate = mode === 'quick' ? quickTradeDate : dateKey
+    const clock = marketClockState(new Date())
+    const reviewOnly = mode === 'live' && !clock.isOpen && !clock.isBeforeOpen
+    const minute = mode === 'live' && clock.isOpen ? Math.min(SESSION_MINUTES - 2, clock.minute) : clock.minute
+    const player = { id: authUser?.id || 'guest-player', name: displayName.trim().slice(0, 24) }
+    const nextSession = makeSession(selectedMarket, mode, tradeDate, player, mode === 'live' ? minute : 0, reviewOnly)
+    const symbols = selectedMarket.tickers.map(({ symbol }) => symbol)
+    writeStorage(marketSnapshotKey(tradeDate, symbols), selectedMarket)
+    setSelectedTicker(selectedMarket.tickers[0].symbol)
+    setChartOpen(false)
+    setSession(nextSession)
+  }
+
+  async function handleAuthenticated(user, requestedName) {
+    const existing = await loadProfile(user.id)
+    const name = requestedName.trim() || existing?.display_name || user.email?.split('@')[0] || 'Trader'
+    const saved = await saveProfile(user.id, name)
+    setAuthUser(user)
+    setDisplayName(saved.display_name)
+    setGroupError('')
+  }
+
+  async function handleSignOut() {
+    if (!supabase) return
+    const { error } = await supabase.auth.signOut()
+    if (error) {
+      console.error('Unable to sign out of Wally.', error)
+      setGroupError(error.message)
+      return
     }
+    setAuthUser(null)
+    setGroups([])
+    setActiveGroupId('')
+    setStandingRows([])
   }
 
-  function allocateStock(symbol, targetValue) {
-    setSession((current) => {
-      if (!current || current.finished || current.tradingLocked) return current
-      const price = current.market.stocks[symbol]?.prices[current.minute]
-      const holding = current.holdings[symbol]
-      if (!price || !holding) return current
-
-      const currentValue = holding.shares * price
-      const desiredValue = Math.max(0, Math.min(targetValue, current.cash + currentValue))
-      const difference = desiredValue - currentValue
-      if (Math.abs(difference) < 1) return current
-
-      let nextCash
-      let nextHolding
-      let trade
-      if (difference > 0) {
-        const spend = Math.min(difference, current.cash)
-        if (spend < 1) return current
-        const boughtShares = spend / price
-        const shares = holding.shares + boughtShares
-        const averagePrice = (holding.shares * holding.averagePrice + spend) / shares
-        nextCash = Math.max(0, current.cash - spend)
-        nextHolding = { shares, averagePrice }
-        trade = { ticker: symbol, action: 'buy', minute: current.minute, price, shares: boughtShares, averagePrice }
-      } else {
-        const sharesSold = Math.min(holding.shares, -difference / price)
-        const shares = Math.max(0, holding.shares - sharesSold)
-        nextCash = current.cash + sharesSold * price
-        nextHolding = { shares, averagePrice: shares ? holding.averagePrice : 0 }
-        trade = { ticker: symbol, action: 'sell', minute: current.minute, price, shares: sharesSold, averagePrice: holding.averagePrice }
-      }
-
-      return {
-        ...current,
-        cash: nextCash,
-        holdings: { ...current.holdings, [symbol]: nextHolding },
-        tradesUsed: current.tradesUsed + 1,
-        trades: [...current.trades, trade],
-      }
-    })
+  function openGroups() {
+    if (!authUser) {
+      setAuthNotice('Sign in to create or join a group. Solo play is always available as a guest.')
+      setAuthOpen(true)
+      return
+    }
+    setGroupsOpen(true)
   }
 
-  function allocateEvenly() {
-    setSession((current) => {
-      if (!current || current.finished || current.tradingLocked) return current
-      const symbols = current.market.tickers.map((ticker) => ticker.symbol)
-      const prices = Object.fromEntries(symbols.map((symbol) => [symbol, current.market.stocks[symbol].prices[current.minute]]))
-      const totalValue = portfolioValue(current.cash, current.holdings, current.market, current.minute)
-      const targetPerStock = totalValue / symbols.length
-      let cash = current.cash
-      const holdings = { ...current.holdings }
-      const trades = [...current.trades]
-
-      for (const symbol of symbols) {
-        const holding = holdings[symbol]
-        const price = prices[symbol]
-        const value = holding.shares * price
-        if (value <= targetPerStock) continue
-        const sharesSold = (value - targetPerStock) / price
-        const shares = Math.max(0, holding.shares - sharesSold)
-        cash += sharesSold * price
-        holdings[symbol] = { shares, averagePrice: shares ? holding.averagePrice : 0 }
-        trades.push({ ticker: symbol, action: 'sell', minute: current.minute, price, shares: sharesSold, averagePrice: holding.averagePrice })
-      }
-
-      for (const symbol of symbols) {
-        const holding = holdings[symbol]
-        const price = prices[symbol]
-        const shortfall = targetPerStock - holding.shares * price
-        const spend = Math.min(shortfall, cash)
-        if (spend < 1) continue
-        const boughtShares = spend / price
-        const shares = holding.shares + boughtShares
-        const averagePrice = (holding.shares * holding.averagePrice + spend) / shares
-        cash = Math.max(0, cash - spend)
-        holdings[symbol] = { shares, averagePrice }
-        trades.push({ ticker: symbol, action: 'buy', minute: current.minute, price, shares: boughtShares, averagePrice })
-      }
-
-      if (trades.length === current.trades.length) return current
-      return {
-        ...current,
-        cash,
-        holdings,
-        tradesUsed: current.tradesUsed + trades.length - current.trades.length,
-        trades,
-      }
-    })
+  async function handleCreateGroup(name) {
+    if (!authUser) throw new Error('Sign in to create a group.')
+    const created = await createGroup(name, authUser.id)
+    setGroups((current) => [...current.filter((group) => group.id !== created.id), created])
+    setActiveGroupId(created.id)
+    setGroupError('')
   }
 
-  function sellStock(fraction) {
-    setSession((current) => {
-      const holding = current?.holdings[selectedTicker]
-      if (!current || current.finished || current.tradingLocked || !holding?.shares) return current
-      const sharesSold = holding.shares * fraction
-      const price = current.market.stocks[selectedTicker].prices[current.minute]
-      const shares = Math.max(0, holding.shares - sharesSold)
-      const trade = { ticker: selectedTicker, action: 'sell', minute: current.minute, price, shares: sharesSold, averagePrice: holding.averagePrice }
-      return {
-        ...current,
-        cash: current.cash + sharesSold * price,
-        holdings: {
-          ...current.holdings,
-          [selectedTicker]: { shares, averagePrice: shares ? holding.averagePrice : 0 },
-        },
-        tradesUsed: current.tradesUsed + 1,
-        trades: [...current.trades, trade],
-      }
-    })
-  }
-
-  function lockTrades() {
-    setSession((current) => (
-      !current || current.finished || current.tradingLocked
-        ? current
-        : { ...current, tradingLocked: true }
-    ))
-  }
-
-  function updateFastForward(value) {
-    setFastForward(value)
-    const durationMs = value ? FAST_SESSION_DURATION_MS : SESSION_DURATION_MS
-    setSession((current) => {
-      if (!current || current.finished) return current
-      const progress = Math.min(1, (Date.now() - current.startedAt) / current.durationMs)
-      return { ...current, durationMs, startedAt: Date.now() - progress * durationMs }
-    })
+  async function handleJoinGroup(code) {
+    if (!authUser) throw new Error('Sign in to join a group.')
+    const groupId = await joinGroup(code)
+    const loaded = await loadGroups(authUser.id)
+    const id = typeof groupId === 'string' ? groupId : groupId?.id
+    setGroups(loaded)
+    setActiveGroupId(loaded.find((group) => group.id === id)?.id || loaded[0]?.id || '')
+    setGroupError('')
   }
 
   function saveApiKey() {
@@ -643,28 +705,111 @@ function App() {
     }
     setApiKey(trimmed || import.meta.env.VITE_TWELVE_DATA_KEY || '')
     setApiError('')
+    setApiStatus(trimmed ? 'loading' : 'idle')
     if (!trimmed) {
-      setMarket(generateMarketDay(dateKey, dailyTickers))
-      setApiStatus('idle')
-      setApiReload((value) => value + 1)
-      return
+      setMarket(fallbackMarket)
+      setQuickMarket(fallbackQuickMarket)
     }
-    setApiStatus('loading')
     setApiReload((value) => value + 1)
   }
 
-  const portfolio = session ? portfolioValue(session.cash, session.holdings, session.market, session.minute) : STARTING_BALANCE
-  const returnPercent = ((portfolio / STARTING_BALANCE) - 1) * 100
-  const floor = Math.round((portfolio - STARTING_BALANCE) / 10)
-  const currentPlayer = useMemo(() => {
-    if (!profile) return null
-    return makePlayerRecord(session?.player || profile, session?.history || [{ minute: 0, portfolio: STARTING_BALANCE }])
-  }, [profile, session?.player, session?.history])
-  const currentPlayers = useMemo(() => currentPlayer ? upsertPlayer(players, currentPlayer) : players, [currentPlayer, players])
-  useEffect(() => {
-    if (currentPlayer) writeStorage(PLAYERS_STORAGE_KEY, upsertPlayer(players, currentPlayer))
-  }, [currentPlayer, players])
-  const clock = session ? marketTime(session.finished ? SESSION_MINUTES : session.minute) : 'READY'
+  function allocateStock(symbol, targetValue) {
+    setSession((current) => {
+      if (!current || current.finished || current.tradingLocked) return current
+      const price = current.market.stocks[symbol]?.prices[current.minute]
+      const holding = current.holdings[symbol]
+      if (!price || !holding) return current
+      const value = holding.shares * price
+      const target = Math.max(0, Math.min(targetValue, current.cash + value))
+      const difference = target - value
+      if (Math.abs(difference) < 1) return current
+
+      let cash
+      let nextHolding
+      let trade
+      if (difference > 0) {
+        const spend = Math.min(difference, current.cash)
+        if (spend < 1) return current
+        const bought = spend / price
+        const shares = holding.shares + bought
+        cash = Math.max(0, current.cash - spend)
+        nextHolding = { shares, averagePrice: (holding.shares * holding.averagePrice + spend) / shares }
+        trade = { ticker: symbol, action: 'buy', minute: current.minute, price, shares: bought, averagePrice: nextHolding.averagePrice }
+      } else {
+        const sold = Math.min(holding.shares, -difference / price)
+        const shares = Math.max(0, holding.shares - sold)
+        cash = current.cash + sold * price
+        nextHolding = { shares, averagePrice: shares ? holding.averagePrice : 0 }
+        trade = { ticker: symbol, action: 'sell', minute: current.minute, price, shares: sold, averagePrice: holding.averagePrice }
+      }
+      return {
+        ...current,
+        cash,
+        holdings: { ...current.holdings, [symbol]: nextHolding },
+        tradesUsed: current.tradesUsed + 1,
+        trades: [...current.trades, trade],
+      }
+    })
+  }
+
+  function allocateEvenly() {
+    setSession((current) => {
+      if (!current || current.finished || current.tradingLocked) return current
+      const symbols = current.market.tickers.map(({ symbol }) => symbol)
+      const prices = Object.fromEntries(symbols.map((symbol) => [symbol, current.market.stocks[symbol].prices[current.minute]]))
+      const total = portfolioValue(current.cash, current.holdings, current.market, current.minute)
+      const target = total / symbols.length
+      const holdings = { ...current.holdings }
+      let cash = current.cash
+      const trades = [...current.trades]
+      for (const symbol of symbols) {
+        const holding = holdings[symbol]
+        const price = prices[symbol]
+        const value = holding.shares * price
+        if (value <= target) continue
+        const sold = (value - target) / price
+        const shares = Math.max(0, holding.shares - sold)
+        cash += sold * price
+        holdings[symbol] = { shares, averagePrice: shares ? holding.averagePrice : 0 }
+        trades.push({ ticker: symbol, action: 'sell', minute: current.minute, price, shares: sold, averagePrice: holding.averagePrice })
+      }
+      for (const symbol of symbols) {
+        const holding = holdings[symbol]
+        const price = prices[symbol]
+        const spend = Math.min(target - holding.shares * price, cash)
+        if (spend < 1) continue
+        const bought = spend / price
+        const shares = holding.shares + bought
+        cash = Math.max(0, cash - spend)
+        holdings[symbol] = { shares, averagePrice: (holding.shares * holding.averagePrice + spend) / shares }
+        trades.push({ ticker: symbol, action: 'buy', minute: current.minute, price, shares: bought, averagePrice: holdings[symbol].averagePrice })
+      }
+      if (trades.length === current.trades.length) return current
+      return { ...current, cash, holdings, trades, tradesUsed: current.tradesUsed + trades.length - current.trades.length }
+    })
+  }
+
+  function sellStock(fraction) {
+    setSession((current) => {
+      const holding = current?.holdings[selectedTicker]
+      if (!current || current.finished || current.tradingLocked || !holding?.shares) return current
+      const price = current.market.stocks[selectedTicker].prices[current.minute]
+      const sold = holding.shares * fraction
+      const shares = Math.max(0, holding.shares - sold)
+      const trade = { ticker: selectedTicker, action: 'sell', minute: current.minute, price, shares: sold, averagePrice: holding.averagePrice }
+      return {
+        ...current,
+        cash: current.cash + sold * price,
+        holdings: { ...current.holdings, [selectedTicker]: { shares, averagePrice: shares ? holding.averagePrice : 0 } },
+        trades: [...current.trades, trade],
+        tradesUsed: current.tradesUsed + 1,
+      }
+    })
+  }
+
+  function lockTrades() {
+    setSession((current) => !current || current.finished || current.tradingLocked ? current : { ...current, tradingLocked: true })
+  }
 
   function toggleStockChart(symbol) {
     if (selectedTicker === symbol && chartOpen) {
@@ -675,14 +820,29 @@ function App() {
     setChartOpen(true)
   }
 
+  const portfolio = session
+    ? portfolioValue(session.cash, session.holdings, session.market, session.minute)
+    : STARTING_BALANCE
+  const returnPercent = ((portfolio / STARTING_BALANCE) - 1) * 100
+  const floor = Math.round((portfolio - STARTING_BALANCE) / 10)
+  const playerName = session?.player?.name || displayName.trim() || 'GUEST'
+  const currentPlayer = useMemo(
+    () => sessionPlayer && sessionHistory ? makePlayerRecord(sessionPlayer, sessionHistory) : null,
+    [sessionPlayer, sessionHistory],
+  )
+
+  const clock = session
+    ? session.finished || session.liveReviewOnly ? '4:00 PM' : marketTime(session.minute)
+    : 'READY'
+
   return (
     <main className={`wally-app${session ? '' : ' wally-app-landing'}${isEntering ? ' wally-app-entering' : ''}`}>
       {session ? (
         <ElevatorWorld
           portfolioValue={portfolio}
-          player={currentPlayer || profile}
-          players={currentPlayers}
+          player={currentPlayer || session.player}
           session={session}
+          mode={session.mode}
           selectedTicker={selectedTicker}
           chartOpen={chartOpen}
           onSelectStock={toggleStockChart}
@@ -693,12 +853,10 @@ function App() {
           onLockTrades={lockTrades}
           onSelectChartTicker={setSelectedTicker}
           dailyNumber={puzzleNumber}
-          onReturnToSkyline={() => {
-            setChartOpen(false)
-            setSession(null)
-          }}
+          onReturnToSkyline={() => { setChartOpen(false); setSession(null) }}
         />
       ) : <PixelSkylineBg isEntering={isEntering} />}
+
       <Header
         dateLabel={formatLongDate(today).toUpperCase()}
         puzzleNumber={puzzleNumber}
@@ -706,12 +864,14 @@ function App() {
         returnPercent={returnPercent}
         floorLabel={formatFloor(floor)}
         clock={clock}
-        onEditCharacter={() => setCreatorOpen(true)}
         onSettings={() => { setApiDraft(apiKey); setSettingsOpen(true) }}
         onHelp={() => setHowOpen(true)}
         onToggleSound={() => setSoundMuted((muted) => !muted)}
         soundMuted={soundMuted}
         landing={!session}
+        playerName={playerName}
+        signedIn={Boolean(authUser)}
+        onSignOut={handleSignOut}
       />
 
       {!session && (
@@ -719,49 +879,111 @@ function App() {
           <section className="landing-hero" aria-labelledby="landing-title">
             <h1 id="landing-title">WALLY</h1>
             <p className="landing-subtitle">THE DAILY MARKET</p>
-            <p className="landing-microline">3 stocks <i /> $10,000 <i /> 9:30 AM – 4:00 PM</p>
+            <p className="landing-microline">3 stocks <i /> $10,000 <i /> 9:30 AM – 4:00 PM ET</p>
           </section>
           <div className="landing-dock-scrim" aria-hidden="true" />
-          <section className="landing-dock" aria-label="Start today's market">
+          <section className="landing-dock" aria-label="Choose your trading mode">
             <button className="landing-how" onClick={() => setHowOpen(true)}>▸ HOW TO PLAY</button>
+            <div className="landing-mode-toggle" role="tablist" aria-label="Play mode">
+              <button type="button" role="tab" aria-selected={mode === 'quick'} className={mode === 'quick' ? 'active' : ''} onClick={() => setMode('quick')}>
+                <strong>QUICK REPLAY</strong><small>2 MIN</small>
+              </button>
+              <button type="button" role="tab" aria-selected={mode === 'live'} className={mode === 'live' ? 'active' : ''} onClick={() => setMode('live')}>
+                <strong>LIVE MARKET</strong><small>REAL-TIME</small>
+              </button>
+            </div>
+            <p className="landing-mode-description">
+              {mode === 'quick'
+                ? `Replay ${quickTradeDate}’s market day in two minutes. No account needed.`
+                : 'Follow today’s 9:30 AM – 4:00 PM ET market session.'}
+            </p>
+            {mode === 'live' && !marketState.isOpen && <div className="market-status-pill">MARKET CLOSED · NEXT OPEN 9:30 AM ET</div>}
+            {mode === 'live' && !apiKey && <div className="market-data-note">Live trading hours · simulated prices. Add a Twelve Data key in Settings for live quotes.</div>}
+            {mode === 'quick' && selectedQuickMarket.source === 'simulation' && <div className="market-data-note">Replay prices are simulated. Add a Twelve Data key in Settings for historical candles.</div>}
+            {!displayName.trim() ? (
+              <label className={`guest-name-field${nameRequired ? ' needs-name' : ''}`} htmlFor="guest-display-name">
+                <span>DISPLAY NAME</span>
+                <input
+                  id="guest-display-name"
+                  value={displayName}
+                  onChange={(event) => { setDisplayName(event.target.value); setNameRequired(false) }}
+                  maxLength={24}
+                  placeholder="Your name on the trading floor"
+                  autoComplete="nickname"
+                />
+              </label>
+            ) : (
+              <label className="guest-name-inline" htmlFor="guest-display-name">
+                <span>{authUser ? 'SIGNED IN AS' : 'TRADING AS'}</span>
+                <input id="guest-display-name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} maxLength={24} autoComplete="nickname" />
+              </label>
+            )}
+            {nameRequired && <p className="name-required-note" role="alert">Add a display name to enter the market.</p>}
             <button className="landing-start" onClick={beginTrading} disabled={isEntering}>
-              ▲ {dailyResult ? 'REPLAY TODAY' : 'BEGIN TRADING'} ▲
+              ▲ {mode === 'live' && activeGroup ? 'ENTER ELEVATOR' : mode === 'quick' ? 'BEGIN QUICK REPLAY' : 'BEGIN LIVE MARKET'} ▲
             </button>
             <footer className="landing-footer">
               <span>DAY #{puzzleNumber}</span>
               <div>
-                <button onClick={() => setCreatorOpen(true)}>EDIT CHARACTER</button>
-                <button onClick={() => { setApiDraft(apiKey); setSettingsOpen(true) }}>SETTINGS</button>
+                <button onClick={openGroups}>GROUPS{activeGroup ? ` · ${activeGroup.name}` : ''}</button>
+                {authUser ? <><span className="footer-account">@{playerName}</span><button onClick={handleSignOut}>SIGN OUT</button></> : (
+                  <button onClick={() => {
+                    setAuthNotice('Sign in to create or join a group. Solo play is always available as a guest.')
+                    setAuthOpen(true)
+                  }}>SIGN IN</button>
+                )}
               </div>
             </footer>
           </section>
+          {mode === 'live' && authUser && activeGroup && (
+            <GroupStandings
+              groups={groups}
+              activeGroupId={activeGroupId}
+              rows={standingRows}
+              userId={authUser.id}
+              onEnter={beginTrading}
+              entering={isEntering}
+            />
+          )}
+          {groupError && <div className="group-sync-alert" role="status">{groupError}</div>}
         </>
       )}
+
       {(isEntering || handoffActive) && <div className="tower-dive-overlay" aria-hidden="true" />}
-
       {session && !session.finished && <NewsTicker session={session} />}
-
+      {session?.mode === 'live' && session.liveReviewOnly && !session.finished && (
+        <div className="live-review-banner">MARKET CLOSED · REVIEW PORTFOLIO OR STAGE TRADES</div>
+      )}
       {howOpen && <HowToPlayModal onClose={() => setHowOpen(false)} />}
-      {creatorOpen && <CharacterModal
-        initialProfile={profile}
-        onSave={saveCharacter}
-        onClose={() => {
-          setCreatorOpen(false)
-          setRideAfterCharacterSave(false)
-        }}
-      />}
-      {settingsOpen && <SettingsModal
-        apiValue={apiDraft}
-        onApiChange={setApiDraft}
-        onApiSave={saveApiKey}
-        onClose={() => setSettingsOpen(false)}
-        apiStatus={apiStatus}
-        apiError={apiError}
-        source={market.source}
-        fastForward={fastForward}
-        onFastForward={updateFastForward}
-      />}
-      {!session && dailyResult && showSavedResult && <ResultsModal result={dailyResult} dailyNumber={puzzleNumber} onClose={() => setShowSavedResult(false)} />}
+      {authOpen && (
+        <AuthModal
+          notice={authNotice}
+          onAuthenticated={handleAuthenticated}
+          onClose={() => { setAuthOpen(false); setAuthNotice('') }}
+        />
+      )}
+      {groupsOpen && authUser && (
+        <GroupsModal
+          groups={groups}
+          activeGroupId={activeGroupId}
+          onSelect={setActiveGroupId}
+          onCreate={handleCreateGroup}
+          onJoin={handleJoinGroup}
+          onClose={() => setGroupsOpen(false)}
+          error={groupError}
+        />
+      )}
+      {settingsOpen && (
+        <SettingsModal
+          apiValue={apiDraft}
+          onApiChange={setApiDraft}
+          onApiSave={saveApiKey}
+          onClose={() => setSettingsOpen(false)}
+          apiStatus={apiStatus}
+          apiError={apiError}
+          source={(mode === 'quick' ? selectedQuickMarket : selectedLiveMarket).source}
+        />
+      )}
     </main>
   )
 }

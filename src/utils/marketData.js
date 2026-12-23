@@ -348,6 +348,49 @@ export async function loadMarketDay(dateKey, apiKey, tickers = TICKERS) {
   return data
 }
 
+async function fetchLiveTicker(ticker, dateKey, apiKey) {
+  const params = new URLSearchParams({
+    symbol: ticker.symbol,
+    interval: '1min',
+    outputsize: '5000',
+    timezone: 'America/New_York',
+    apikey: apiKey,
+  })
+  const response = await fetch(`https://api.twelvedata.com/time_series?${params}`)
+  if (!response.ok) throw new Error(`Twelve Data request failed for ${ticker.symbol} (${response.status}).`)
+  const result = await response.json()
+  if (result.status === 'error') throw new Error(`Twelve Data: ${result.message || 'Market data request failed.'}`)
+  const today = Array.isArray(result.values)
+    ? result.values.filter((candle) => String(candle.datetime).startsWith(dateKey)).slice(0, SESSION_MINUTES).reverse()
+    : []
+  if (!today.length) throw new Error(`Twelve Data has no ${dateKey} candles for ${ticker.symbol} yet.`)
+
+  const prices = today.map((candle) => Number(candle.close))
+  const volumes = today.map((candle) => Math.max(1, Number(candle.volume) || 1))
+  if (prices.some((price) => !Number.isFinite(price) || price <= 0)) throw new Error(`Twelve Data returned invalid prices for ${ticker.symbol}.`)
+  while (prices.length < SESSION_MINUTES) {
+    prices.push(prices[prices.length - 1])
+    volumes.push(volumes[volumes.length - 1])
+  }
+  return { prices, volumes }
+}
+
+export async function loadLiveMarketDay(dateKey, apiKey, tickers = TICKERS) {
+  if (!apiKey) return generateMarketDay(dateKey, tickers)
+  const records = await Promise.all(tickers.map((ticker) => fetchLiveTicker(ticker, dateKey, apiKey)))
+  return {
+    dateKey,
+    source: 'Twelve Data',
+    tickers,
+    news: createDailyNews(tickers).map((event) => ({ minute: event.minute, headline: event.headline })),
+    premarket: PREMARKET_HEADLINES,
+    stocks: Object.fromEntries(tickers.map((ticker, index) => [
+      ticker.symbol,
+      buildStock(ticker, records[index].prices, records[index].volumes),
+    ])),
+  }
+}
+
 export function getCachedMarketDay(dateKey, tickers = TICKERS) {
   return readCache(dateKey, tickers)
 }
@@ -359,8 +402,9 @@ export function createPracticeMarketDay(seed, tickers = TICKERS) {
 
 export function dailyNumber(dateKey) {
   const [year, month, day] = dateKey.split('-').map(Number)
-  const date = new Date(year, month - 1, day)
-  return Math.floor((date - new Date(2026, 11, 22)) / 86400000) + 1
+  const date = Date.UTC(year, month - 1, day)
+  const startDate = Date.UTC(2026, 11, 22)
+  return Math.floor((date - startDate) / 86400000) + 1
 }
 
 export function marketTime(minute) {

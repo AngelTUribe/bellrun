@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import ControlDeck from './ControlDeck.jsx'
 import ElevatorSummary from './ElevatorSummary.jsx'
-import CharacterAvatar from './CharacterAvatar.jsx'
 import PortfolioChart from './PortfolioChart.jsx'
 import Watchlist from './Watchlist.jsx'
 import { playFloorDing, playMarketCloseDing } from '../utils/elevatorSound.js'
@@ -18,19 +17,9 @@ function floorLabel(floor) {
   return floor < 0 ? `B${Math.abs(floor)}` : `FL ${floor}`
 }
 
-function performanceExpression(floor, direction, portfolioValue) {
-  const profit = portfolioValue - 10000
-  if (floor >= 3 || profit >= 500) return 'ecstatic'
-  if (floor <= -3 || profit <= -500) return 'sad'
-  if (direction > 0 || profit > 0) return 'happy'
-  if (direction < 0 || profit < 0) return 'worried'
-  return 'neutral'
-}
-
 export default function ElevatorWorld({
   portfolioValue = 10000,
   player,
-  players = [],
   session,
   selectedTicker,
   chartOpen,
@@ -44,7 +33,7 @@ export default function ElevatorWorld({
   onReturnToSkyline,
   dailyNumber,
 }) {
-  const inputRef = useRef({ portfolioValue, player, players })
+  const inputRef = useRef({ portfolioValue, player })
   const cameraFloorRef = useRef(floorFromValue(portfolioValue))
   const previousShownFloorRef = useRef(floorFromValue(portfolioValue))
   const rumbleTimerRef = useRef(0)
@@ -57,8 +46,8 @@ export default function ElevatorWorld({
   const arriving = Boolean(session?.finished && session.result)
 
   useEffect(() => {
-    inputRef.current = { portfolioValue, player, players }
-  }, [portfolioValue, player, players])
+    inputRef.current = { portfolioValue, player }
+  }, [portfolioValue, player])
 
   useEffect(() => {
     let active = true
@@ -111,8 +100,6 @@ export default function ElevatorWorld({
     return () => window.clearTimeout(timer)
   }, [session?.finished, session?.result])
 
-  const otherPlayers = players.filter((entry) => entry.id !== player?.id)
-  const avatarExpression = performanceExpression(displayFloor, direction, portfolioValue)
   const market = session?.market
   const ticker = market?.stocks?.[selectedTicker]
   const currentHolding = session?.holdings?.[selectedTicker] || { shares: 0, averagePrice: 0 }
@@ -126,12 +113,6 @@ export default function ElevatorWorld({
             <div className="elevator-door-backdrop" />
             <img className={`elevator-door elevator-door-left${arriving ? ' door-open' : ''}`} src={`${ASSET_BASE}door-left.png`} alt="" draggable="false" />
             <img className={`elevator-door elevator-door-right${arriving ? ' door-open' : ''}`} src={`${ASSET_BASE}door-right.png`} alt="" draggable="false" />
-            {player && (
-              <div className={`elevator-passenger mood-${avatarExpression}`} role="img" aria-label={`${player.name}, ${avatarExpression}`} title={`${player.name} is ${avatarExpression}`}>
-                <CharacterAvatar avatarConfig={player.avatarConfig} expression={avatarExpression} size={128} decorative />
-                <span className="elevator-mood-caption">{avatarExpression}</span>
-              </div>
-            )}
             <img className="elevator-background-art" src={`${ASSET_BASE}elevator-bg.png`} alt="" draggable="false" />
           </div>
 
@@ -143,19 +124,12 @@ export default function ElevatorWorld({
           </div>
           <div className={`elevator-button-glow${direction > 0 ? ' button-going-up' : direction < 0 ? ' button-going-down' : ''}${moving ? ' button-active' : ''}`} />
 
-          {otherPlayers.map((entry) => {
-            const markerFloor = Math.round((entry.currentReturn || 0) * 10)
-            return (
-              <div className="elevator-real-player" key={entry.id} title={`${entry.name} · ${floorLabel(markerFloor)}`}>
-                <CharacterAvatar avatarConfig={entry.avatarConfig} expression={performanceExpression(markerFloor, 0, 10000 + (entry.currentReturn || 0) * 100)} size={36} decorative />
-                <span>{floorLabel(markerFloor)}</span>
-              </div>
-            )
-          })}
-
           {market && !session?.finished && (
             <section className="elevator-left-panel" aria-label="Live trading controls">
-              <div className="elevator-panel-heading"><span>MARKET BOARD</span><b>{session ? 'LIVE' : ''}</b></div>
+              <div className="elevator-panel-heading">
+                <span>{session.mode === 'quick' ? 'QUICK REPLAY · 2 MIN' : 'LIVE MARKET · EASTERN TIME'}</span>
+                <b>{session.market.source === 'Twelve Data' ? 'LIVE QUOTES' : 'SIMULATED'}</b>
+              </div>
               <Watchlist
                 stocks={market.tickers}
                 market={market}

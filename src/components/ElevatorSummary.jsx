@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { SESSION_MINUTES, STARTING_BALANCE } from '../utils/marketData.js'
+import { dailyNumber as getDailyNumber, SESSION_MINUTES, STARTING_BALANCE } from '../utils/marketData.js'
 
 const CHART = { width: 700, height: 190, left: 8, right: 690, top: 18, bottom: 150 }
 
@@ -39,6 +39,8 @@ export default function ElevatorSummary({ result, dailyNumber, onReturnToSkyline
   const finalFloor = Math.round((result.finalBalance - STARTING_BALANCE) / 10)
   const peakFloor = Math.round((peakValue - STARTING_BALANCE) / 10)
   const profit = result.finalBalance - STARTING_BALANCE
+  const resultDayNumber = result.tradeDate ? getDailyNumber(result.tradeDate) : dailyNumber
+  const playerName = result.players?.[0]?.name || 'Trader'
   const color = profit >= 0 ? '#34c77b' : '#e05252'
   const stockRows = (result.tickers || []).map((ticker) => {
     const first = ticker.prices[0]
@@ -47,7 +49,8 @@ export default function ElevatorSummary({ result, dailyNumber, onReturnToSkyline
     return { ...ticker, first, last, change }
   })
   const shareText = [
-    `Wally #${dailyNumber} 🔔`,
+    `Wally #${resultDayNumber} 🔔`,
+    `${playerName} · ${result.mode === 'quick' ? 'Quick Replay' : 'Live Market'}`,
     `💰 ${money(result.finalBalance)} (${result.returnPercent >= 0 ? '+' : ''}${result.returnPercent.toFixed(1)}%) · ${floorLabel(finalFloor)}`,
     `🏙️ Peak ${floorLabel(peakFloor)}`,
     stockRows.map((stock) => `${stock.change >= 0 ? '🟩' : '🟥'} ${stock.symbol}`).join(' '),
@@ -68,8 +71,8 @@ export default function ElevatorSummary({ result, dailyNumber, onReturnToSkyline
   return (
     <div className="elevator-summary-backdrop">
       <section className="elevator-summary" role="dialog" aria-modal="true" aria-labelledby="elevator-summary-title">
-        <div className="elevator-summary-kicker">THE CLOSING BELL · 4:00 PM</div>
-        <h2 id="elevator-summary-title">Your market <span>ride.</span></h2>
+        <div className="elevator-summary-kicker">{result.mode === 'quick' ? 'QUICK REPLAY · PREVIOUS MARKET DAY' : 'THE CLOSING BELL · 4:00 PM ET'}</div>
+        <h2 id="elevator-summary-title">{playerName}’s market <span>ride.</span></h2>
         <div className="elevator-summary-chart">
           <svg viewBox={`0 0 ${CHART.width} ${CHART.height}`} role="img" aria-label="Your portfolio value during today's market">
             {[0, 1, 2, 3].map((step) => {

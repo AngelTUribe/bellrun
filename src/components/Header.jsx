@@ -2,7 +2,15 @@ function money(value) {
   return `$${value.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`
 }
 
-export default function Header({ dateLabel, puzzleNumber, portfolioValue, returnPercent, floorLabel, clock, onSettings, onEditCharacter, onHelp }) {
+export default function Header({ dateLabel, puzzleNumber, portfolioValue, returnPercent, floorLabel, clock, onSettings, onEditCharacter, onHelp, landing = false }) {
+  if (landing) {
+    return (
+      <header className="wally-landing-corner">
+        {onSettings && <button className="wally-icon-button" aria-label="Settings" title="Settings" onClick={onSettings}>⚙</button>}
+      </header>
+    )
+  }
+
   return (
     <header className="wally-topbar">
       <a className="wally-wordmark" href="#" onClick={(event) => event.preventDefault()} aria-label="Wally home">

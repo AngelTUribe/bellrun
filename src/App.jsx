@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ControlDeck from './components/ControlDeck.jsx'
 import CharacterModal from './components/CharacterModal.jsx'
 import ElevatorWorld from './components/ElevatorWorld.jsx'
 import Header from './components/Header.jsx'
 import HowToPlayModal from './components/HowToPlayModal.jsx'
+import PixelSkylineBg from './components/PixelSkylineBg.jsx'
 import ResultsModal from './components/ResultsModal.jsx'
 import StockChart from './components/StockChart.jsx'
 import Watchlist from './components/Watchlist.jsx'
@@ -336,6 +337,8 @@ function App() {
   const [profile, setProfile] = useState(() => readStorage(PROFILE_STORAGE_KEY, null))
   const [players, setPlayers] = useState(() => readStorage(PLAYERS_STORAGE_KEY, []))
   const [creatorOpen, setCreatorOpen] = useState(() => !readStorage(PROFILE_STORAGE_KEY, null))
+  const [isEntering, setIsEntering] = useState(false)
+  const [handoffActive, setHandoffActive] = useState(false)
   const [session, setSession] = useState(() => restoreSession(dateKey, fallbackMarket, readStorage(PROFILE_STORAGE_KEY, null)))
   const [selectedTicker, setSelectedTicker] = useState(dailyTickers[0].symbol)
   const [showSavedResult, setShowSavedResult] = useState(false)
@@ -427,7 +430,7 @@ function App() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [session, settingsOpen, howOpen])
 
-  function startDaily() {
+  const startDaily = useCallback(() => {
     if (!profile) {
       setCreatorOpen(true)
       return
@@ -440,6 +443,40 @@ function App() {
     setChartOpen(false)
     writeStorage(marketSnapshotKey(dateKey, market.tickers.map((ticker) => ticker.symbol)), market)
     setSession(makeSession(market, fastForward, profile))
+  }, [dateKey, fastForward, market, profile])
+  const startDailyRef = useRef(null)
+
+  useEffect(() => {
+    startDailyRef.current = startDaily
+  }, [startDaily])
+
+  useEffect(() => {
+    if (!isEntering) return undefined
+    const timer = window.setTimeout(() => {
+      startDailyRef.current?.()
+      setIsEntering(false)
+      setHandoffActive(true)
+    }, 2000)
+    return () => window.clearTimeout(timer)
+  }, [isEntering])
+
+  useEffect(() => {
+    if (!handoffActive) return undefined
+    const timer = window.setTimeout(() => setHandoffActive(false), 400)
+    return () => window.clearTimeout(timer)
+  }, [handoffActive])
+
+  function beginTrading() {
+    if (isEntering) return
+    if (!profile) {
+      setCreatorOpen(true)
+      return
+    }
+    if (getDailyResult(dateKey)) {
+      startDaily()
+      return
+    }
+    setIsEntering(true)
   }
 
   function saveCharacter(nextProfile) {
@@ -550,8 +587,8 @@ function App() {
   }
 
   return (
-    <main className="wally-app">
-      <ElevatorWorld portfolioValue={portfolio} player={currentPlayer || profile} players={currentPlayers} />
+    <main className={`wally-app${session ? '' : ' wally-app-landing'}${isEntering ? ' wally-app-entering' : ''}`}>
+      {session ? <ElevatorWorld portfolioValue={portfolio} player={currentPlayer || profile} players={currentPlayers} /> : <PixelSkylineBg isEntering={isEntering} />}
       <Header
         dateLabel={formatLongDate(today).toUpperCase()}
         puzzleNumber={puzzleNumber}
@@ -562,21 +599,33 @@ function App() {
         onEditCharacter={() => setCreatorOpen(true)}
         onSettings={() => { setApiDraft(apiKey); setSettingsOpen(true) }}
         onHelp={() => setHowOpen(true)}
+        landing={!session}
       />
 
       {!session && (
-        <section className="landing-card">
-          <div className="landing-kicker"><i /> DAILY MARKET · DAY #{puzzleNumber}</div>
-          <h1>Ride the <span>Wally</span>.</h1>
-          <p>Trade three daily stocks. Every ten dollars moves your elevator one floor.</p>
-          <div className="landing-stock-row">{market.tickers.map((ticker) => <div key={ticker.symbol}><span>{ticker.symbol}</span><b>${market.stocks[ticker.symbol].prices[0].toFixed(2)}</b></div>)}</div>
-          <div className="landing-actions">
-            <button className="landing-start" onClick={startDaily}>{dailyResult ? 'Replay today' : 'Start trading'} <span>↑</span></button>
-            <button className="landing-help" onClick={() => setHowOpen(true)}>How to play</button>
-          </div>
-          <div className="landing-caption">NO REAL MONEY · JUST A LITTLE WALL STREET MAGIC</div>
-        </section>
+        <>
+          <section className="landing-hero" aria-labelledby="landing-title">
+            <h1 id="landing-title">WALLY</h1>
+            <p className="landing-subtitle">THE DAILY MARKET</p>
+            <p className="landing-microline">3 stocks <i /> $10,000 <i /> 9:30 AM – 4:00 PM</p>
+          </section>
+          <div className="landing-dock-scrim" aria-hidden="true" />
+          <section className="landing-dock" aria-label="Start today's market">
+            <button className="landing-how" onClick={() => setHowOpen(true)}>▸ HOW TO PLAY</button>
+            <button className="landing-start" onClick={beginTrading} disabled={isEntering}>
+              ▲ {dailyResult ? 'REPLAY TODAY' : 'BEGIN TRADING'} ▲
+            </button>
+            <footer className="landing-footer">
+              <span>DAY #{puzzleNumber}</span>
+              <div>
+                <button onClick={() => setCreatorOpen(true)}>EDIT CHARACTER</button>
+                <button onClick={() => { setApiDraft(apiKey); setSettingsOpen(true) }}>SETTINGS</button>
+              </div>
+            </footer>
+          </section>
+        </>
       )}
+      {(isEntering || handoffActive) && <div className="tower-dive-overlay" aria-hidden="true" />}
 
       {session && (
         <>

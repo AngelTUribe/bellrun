@@ -1,4 +1,4 @@
-export default function Header({ dateLabel, puzzleNumber, marketLabel, onSettings, settingsLabel = 'Arcade settings' }) {
+export default function Header({ dateLabel, puzzleNumber, marketLabel, onSettings, onEditCharacter, settingsLabel = 'Arcade settings' }) {
   return (
     <header className="topbar">
       <a className="wordmark" href="#" onClick={(event) => event.preventDefault()} aria-label="BellRun home">
@@ -6,7 +6,10 @@ export default function Header({ dateLabel, puzzleNumber, marketLabel, onSetting
         <span>BELL<span>RUN</span></span>
       </a>
       <div className="topbar-meta"><span>{marketLabel || `DAILY MARKET #${puzzleNumber}`}</span><i />{dateLabel}</div>
-      {onSettings && <button className="icon-btn settings-btn" aria-label={settingsLabel} title={settingsLabel} onClick={onSettings}>⚙</button>}
+      <div className="topbar-actions">
+        {onEditCharacter && <button className="edit-character-button" onClick={onEditCharacter}>Edit Character</button>}
+        {onSettings && <button className="icon-btn settings-btn" aria-label={settingsLabel} title={settingsLabel} onClick={onSettings}>⚙</button>}
+      </div>
     </header>
   )
 }

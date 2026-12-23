@@ -10,8 +10,8 @@ export default function HowToPlayModal({ onClose }) {
           <li><span>01</span><p><b>Pick one of today’s three stocks.</b> Everyone gets the same daily lineup.</p></li>
           <li><span>02</span><p><b>Buy a slice or go all in.</b> Each buy spends 25%, 50%, or all of your available cash.</p></li>
           <li><span>03</span><p><b>Sell whenever you like.</b> Cash out half your shares or sell the whole holding.</p></li>
-          <li><span>04</span><p><b>Race five oddballs.</b> The pigeon, frog, coffee runner, golden bull, and equal-split robot move with the market.</p></li>
-          <li><span>05</span><p><b>At 4:00 PM, see the podium.</b> Your finish is compared with buying equal amounts of all three stocks.</p></li>
+          <li><span>04</span><p><b>Watch your portfolio.</b> Your character tracks your live return; the dashed Equal Split line is a benchmark, not a rival.</p></li>
+          <li><span>05</span><p><b>At 4:00 PM, review your money chart.</b> The dashed line shows what equal buys-and-holds would have earned.</p></li>
         </ol>
         <div className="how-shortcuts"><span><kbd>1</kbd>–<kbd>3</kbd> pick stocks</span><span>Open ⚙ for a 15-second demo</span></div>
         <button className="primary-button modal-action" onClick={onClose}>Let’s race <span>→</span></button>

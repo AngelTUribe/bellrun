@@ -385,41 +385,6 @@ export function benchmarkValue(market, minute) {
   }, 0)
 }
 
-export function createRaceRacerSeries(market, portfolioHistory) {
-  let historyIndex = 0
-  let lastPlayerValue = STARTING_BALANCE
-  const playerHistory = Array.from({ length: SESSION_MINUTES }, (_, minute) => {
-    while (historyIndex < portfolioHistory.length && portfolioHistory[historyIndex].minute <= minute) {
-      lastPlayerValue = portfolioHistory[historyIndex].portfolio
-      historyIndex += 1
-    }
-    return lastPlayerValue
-  })
-  const finalWinner = market.tickers.reduce((best, ticker) => {
-    const change = market.stocks[ticker.symbol].prices[SESSION_MINUTES - 1] / market.stocks[ticker.symbol].prices[0]
-    return change > best.change ? { ticker, change } : best
-  }, { ticker: market.tickers[0], change: -Infinity }).ticker
-  const stockRacer = (id, name, sprite, ticker) => ({
-    id,
-    name,
-    sprite,
-    history: market.stocks[ticker.symbol].prices.map((price) => STARTING_BALANCE * price / market.stocks[ticker.symbol].prices[0]),
-  })
-  return [
-    { id: 'you', name: 'YOU', sprite: 'cat', history: playerHistory },
-    stockRacer('pigeon', 'BRIEFCASE PIGEON', 'pigeon', market.tickers[0]),
-    stockRacer('frog', 'WALL ST. FROG', 'frog', market.tickers[1]),
-    stockRacer('coffee', 'COFFEE RUNNER', 'coffee', market.tickers[2]),
-    stockRacer('bull', 'GOLDEN BULL', 'bull', finalWinner),
-    {
-      id: 'split',
-      name: 'EQUAL SPLIT',
-      sprite: 'robot',
-      history: Array.from({ length: SESSION_MINUTES }, (_, minute) => benchmarkValue(market, minute)),
-    },
-  ]
-}
-
 export function buildRank(returnPercent) {
   if (returnPercent >= 15) return 'S'
   if (returnPercent >= 7) return 'A'

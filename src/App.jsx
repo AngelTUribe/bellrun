@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import ControlDeck from './components/ControlDeck.jsx'
+import CharacterCreator from './components/CharacterCreator.jsx'
 import Header from './components/Header.jsx'
 import HowToPlayModal from './components/HowToPlayModal.jsx'
+import PixelAvatar from './components/PixelAvatar.jsx'
 import PixelWallStreet from './components/PixelWallStreet.jsx'
 import ResultsModal from './components/ResultsModal.jsx'
 import StockChart from './components/StockChart.jsx'
@@ -9,7 +11,6 @@ import Watchlist from './components/Watchlist.jsx'
 import {
   benchmarkValue,
   cacheMarketDay,
-  createRaceRacerSeries,
   dailyNumber,
   generateMarketDay,
   getCachedMarketDay,
@@ -20,10 +21,13 @@ import {
   SESSION_MINUTES,
   STARTING_BALANCE,
 } from './utils/marketData.js'
+import { DEFAULT_AVATAR } from './utils/avatar.js'
 import './App.css'
 
 const API_KEY_STORAGE = 'bellrun-twelve-data-key'
 const FAST_FORWARD_KEY = 'bellrun-fast-forward'
+const PROFILE_STORAGE_KEY = 'bellrun-player-profile'
+const PLAYERS_STORAGE_KEY = 'bellrun-players'
 const SESSION_VERSION = 2
 const FAST_SESSION_DURATION_MS = 15000
 
@@ -78,7 +82,7 @@ function marketSnapshotKey(dateKey, symbols) {
   return `bellrun-session-market-${dateKey}-${[...symbols].sort().join('-')}`
 }
 
-function restoreSession(dateKey, market) {
+function restoreSession(dateKey, market, profile) {
   const saved = readStorage(sessionStorageKey(dateKey), null)
   if (!saved || saved.version !== SESSION_VERSION || saved.dateKey !== dateKey || !saved.session) return null
   const symbols = market.tickers.map((ticker) => ticker.symbol)
@@ -89,12 +93,28 @@ function restoreSession(dateKey, market) {
     && savedMarketSymbols?.length === symbols.length
     && savedMarketSymbols.every((symbol, index) => symbol === symbols[index])
     && symbols.every((symbol) => savedMarket.stocks[symbol]?.prices.length === SESSION_MINUTES)
-  return { ...saved.session, market: marketIsValid ? savedMarket : market }
+  const restoredSession = {
+    ...saved.session,
+    market: marketIsValid ? savedMarket : market,
+    player: saved.session.player || profile,
+    trades: Array.isArray(saved.session.trades) ? saved.session.trades : [],
+  }
+  if (restoredSession.finished && !Array.isArray(restoredSession.result?.players)) {
+    restoredSession.result = makeResult(
+      restoredSession.market,
+      restoredSession.cash,
+      restoredSession.minute,
+      restoredSession.history || [],
+      restoredSession.tradesUsed || 0,
+      restoredSession.player,
+    )
+  }
+  return restoredSession
 }
 
 function getDailyResult(dateKey) {
   const result = readStorage(`bellrun-result-${dateKey}`, null)
-  return result?.version === SESSION_VERSION && Array.isArray(result.racers) ? result : null
+  return result?.version === SESSION_VERSION && Array.isArray(result.players) ? result : null
 }
 
 function portfolioValue(cash, holdings, market, minute) {
@@ -104,7 +124,36 @@ function portfolioValue(cash, holdings, market, minute) {
   }, cash)
 }
 
-function makeSession(market, fastForward) {
+function makeEquityHistory(history) {
+  let historyIndex = 0
+  let lastValue = STARTING_BALANCE
+  return Array.from({ length: SESSION_MINUTES }, (_, minute) => {
+    while (historyIndex < history.length && history[historyIndex].minute <= minute) {
+      lastValue = history[historyIndex].portfolio
+      historyIndex += 1
+    }
+    return lastValue
+  })
+}
+
+function makePlayerRecord(profile, history) {
+  const savedProfile = profile || { id: 'local-player', name: 'YOU', avatarConfig: DEFAULT_AVATAR }
+  const equityHistory = makeEquityHistory(history)
+  const currentValue = history[history.length - 1]?.portfolio || STARTING_BALANCE
+  return {
+    id: savedProfile.id,
+    name: savedProfile.name,
+    avatarConfig: savedProfile.avatarConfig || DEFAULT_AVATAR,
+    equityHistory,
+    currentReturn: ((currentValue / STARTING_BALANCE) - 1) * 100,
+  }
+}
+
+function upsertPlayer(players, player) {
+  return [...players.filter((entry) => entry.id !== player.id), player]
+}
+
+function makeSession(market, fastForward, player) {
   const holdings = Object.fromEntries(market.tickers.map((ticker) => [ticker.symbol, { shares: 0, averagePrice: 0 }]))
   return {
     market,
@@ -114,6 +163,8 @@ function makeSession(market, fastForward) {
     cash: STARTING_BALANCE,
     holdings,
     tradesUsed: 0,
+    trades: [],
+    player,
     history: [{ minute: 0, portfolio: STARTING_BALANCE, benchmark: STARTING_BALANCE }],
     finished: false,
     showResults: false,
@@ -121,7 +172,7 @@ function makeSession(market, fastForward) {
   }
 }
 
-function makeResult(market, cash, minute, history, tradesUsed) {
+function makeResult(market, cash, minute, history, tradesUsed, player) {
   const finalBalance = cash
   const benchmarkBalance = benchmarkValue(market, minute)
   const returnPercent = ((finalBalance / STARTING_BALANCE) - 1) * 100
@@ -134,12 +185,13 @@ function makeResult(market, cash, minute, history, tradesUsed) {
     benchmarkReturnPercent,
     tradesUsed,
     history,
-    racers: createRaceRacerSeries(market, history),
+    players: [makePlayerRecord(player, history)],
+    benchmarkHistory: Array.from({ length: SESSION_MINUTES }, (_, index) => benchmarkValue(market, index)),
     tickers: market.tickers.map((ticker) => ({ symbol: ticker.symbol, prices: market.stocks[ticker.symbol].prices })),
   }
 }
 
-function advanceSession(session, targetMinute) {
+function advanceSession(session, targetMinute, playerProfile) {
   if (!session || session.finished || targetMinute <= session.minute) return session
 
   const minute = Math.min(targetMinute, SESSION_MINUTES - 1)
@@ -167,7 +219,7 @@ function advanceSession(session, targetMinute) {
       : session.holdings,
   }
   if (finished) {
-    updated.result = makeResult(session.market, finalBalance, minute, history, session.tradesUsed)
+    updated.result = makeResult(session.market, finalBalance, minute, history, session.tradesUsed, session.player || playerProfile)
     updated.showResults = true
   }
   return updated
@@ -248,7 +300,10 @@ function App() {
   const [fastForward, setFastForward] = useState(() => readStorage(FAST_FORWARD_KEY, false))
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [howOpen, setHowOpen] = useState(false)
-  const [session, setSession] = useState(() => restoreSession(dateKey, fallbackMarket))
+  const [profile, setProfile] = useState(() => readStorage(PROFILE_STORAGE_KEY, null))
+  const [players, setPlayers] = useState(() => readStorage(PLAYERS_STORAGE_KEY, []))
+  const [creatorOpen, setCreatorOpen] = useState(() => !readStorage(PROFILE_STORAGE_KEY, null))
+  const [session, setSession] = useState(() => restoreSession(dateKey, fallbackMarket, readStorage(PROFILE_STORAGE_KEY, null)))
   const [selectedTicker, setSelectedTicker] = useState(dailyTickers[0].symbol)
   const [showSavedResult, setShowSavedResult] = useState(false)
   const dailyResult = getDailyResult(dateKey)
@@ -259,6 +314,10 @@ function App() {
   useEffect(() => {
     writeStorage(FAST_FORWARD_KEY, fastForward)
   }, [fastForward])
+
+  useEffect(() => {
+    writeStorage(PLAYERS_STORAGE_KEY, players)
+  }, [players])
 
   useEffect(() => {
     if (!apiKey || market.source === 'Twelve Data') return undefined
@@ -288,10 +347,10 @@ function App() {
     const timer = window.setInterval(() => {
       const elapsed = Date.now() - sessionStartedAt
       const target = Math.min(SESSION_MINUTES - 1, Math.floor(elapsed / sessionDurationMs * (SESSION_MINUTES - 1)))
-      setSession((current) => advanceSession(current, target))
+      setSession((current) => advanceSession(current, target, profile))
     }, 100)
     return () => window.clearInterval(timer)
-  }, [sessionStartedAt, sessionDurationMs, sessionFinished])
+  }, [sessionStartedAt, sessionDurationMs, sessionFinished, profile])
 
   useEffect(() => {
     const key = sessionStorageKey(dateKey)
@@ -306,6 +365,8 @@ function App() {
       cash: session.cash,
       holdings: session.holdings,
       tradesUsed: session.tradesUsed,
+      trades: session.trades,
+      player: session.player || profile,
       history: session.history,
       finished: session.finished,
       showResults: session.showResults,
@@ -318,7 +379,7 @@ function App() {
       session: snapshot,
     })
     if (session.finished && session.result) writeStorage(`bellrun-result-${dateKey}`, session.result)
-  }, [session, dateKey])
+  }, [session, dateKey, profile])
 
   useEffect(() => {
     if (!session || settingsOpen || howOpen || session.finished) return undefined
@@ -334,13 +395,25 @@ function App() {
   }, [session, settingsOpen, howOpen])
 
   function startDaily() {
+    if (!profile) {
+      setCreatorOpen(true)
+      return
+    }
     if (getDailyResult(dateKey)) {
       setShowSavedResult(true)
       return
     }
     setSelectedTicker(market.tickers[0].symbol)
     writeStorage(marketSnapshotKey(dateKey, market.tickers.map((ticker) => ticker.symbol)), market)
-    setSession(makeSession(market, fastForward))
+    setSession(makeSession(market, fastForward, profile))
+  }
+
+  function saveCharacter(nextProfile) {
+    setProfile(nextProfile)
+    writeStorage(PROFILE_STORAGE_KEY, nextProfile)
+    setPlayers((current) => upsertPlayer(current, makePlayerRecord(nextProfile, session?.history || [{ minute: 0, portfolio: STARTING_BALANCE }])))
+    setSession((current) => current ? { ...current, player: nextProfile } : current)
+    setCreatorOpen(false)
   }
 
   function buyStock(fraction) {
@@ -352,11 +425,13 @@ function App() {
       const holding = current.holdings[selectedTicker]
       const shares = holding.shares + boughtShares
       const averagePrice = (holding.shares * holding.averagePrice + spend) / shares
+      const trade = { ticker: selectedTicker, action: 'buy', minute: current.minute, price, shares: boughtShares, averagePrice }
       return {
         ...current,
         cash: Math.max(0, current.cash - spend),
         holdings: { ...current.holdings, [selectedTicker]: { shares, averagePrice } },
         tradesUsed: current.tradesUsed + 1,
+        trades: [...current.trades, trade],
       }
     })
   }
@@ -368,6 +443,7 @@ function App() {
       const sharesSold = holding.shares * fraction
       const price = current.market.stocks[selectedTicker].prices[current.minute]
       const shares = Math.max(0, holding.shares - sharesSold)
+      const trade = { ticker: selectedTicker, action: 'sell', minute: current.minute, price, shares: sharesSold, averagePrice: holding.averagePrice }
       return {
         ...current,
         cash: current.cash + sharesSold * price,
@@ -376,6 +452,7 @@ function App() {
           [selectedTicker]: { shares, averagePrice: shares ? holding.averagePrice : 0 },
         },
         tradesUsed: current.tradesUsed + 1,
+        trades: [...current.trades, trade],
       }
     })
   }
@@ -418,17 +495,14 @@ function App() {
   const currentPrice = activeMarket.stocks[selectedTicker].prices[minute]
   const portfolio = session ? portfolioValue(session.cash, session.holdings, session.market, session.minute) : STARTING_BALANCE
   const returnPercent = ((portfolio / STARTING_BALANCE) - 1) * 100
-  const sessionMarket = session?.market
-  const sessionHistory = session?.history
-  const sessionMinute = session?.minute
-  const currentRacers = useMemo(() => {
-    if (!sessionMarket || !sessionHistory) return []
-    const series = createRaceRacerSeries(sessionMarket, sessionHistory)
-    return series.map((racer) => {
-      const value = racer.id === 'you' ? portfolio : racer.history[sessionMinute]
-      return { ...racer, value, returnPercent: ((value / STARTING_BALANCE) - 1) * 100 }
-    })
-  }, [sessionMarket, sessionHistory, sessionMinute, portfolio])
+  const currentPlayer = useMemo(() => {
+    if (!profile) return null
+    return makePlayerRecord(session?.player || profile, session?.history || [{ minute: 0, portfolio: STARTING_BALANCE }])
+  }, [profile, session?.player, session?.history])
+  const currentPlayers = useMemo(() => currentPlayer ? upsertPlayer(players, currentPlayer) : players, [currentPlayer, players])
+  useEffect(() => {
+    if (currentPlayer) writeStorage(PLAYERS_STORAGE_KEY, upsertPlayer(players, currentPlayer))
+  }, [currentPlayer, players])
   const raceTickers = activeMarket.tickers.map((ticker) => ({
     ...ticker,
     price: activeMarket.stocks[ticker.symbol].prices[minute],
@@ -441,6 +515,7 @@ function App() {
         dateLabel={formatLongDate(today)}
         puzzleNumber={puzzleNumber}
         marketLabel="DAILY WALL STREET DASH"
+        onEditCharacter={() => setCreatorOpen(true)}
         onSettings={() => { setApiDraft(apiKey); setSettingsOpen(true) }}
       />
 
@@ -448,14 +523,14 @@ function App() {
         <section className="briefing">
           <div className="brief-tag"><i /> DAILY MARKET · #{puzzleNumber}</div>
           <h1>Ready, set,<br /><em>ring the bell!</em></h1>
-          <p className="brief-copy">Three surprise stocks. One tiny Wall Street. Can your portfolio outrun the suits?</p>
+          <p className="brief-copy">Three surprise stocks. One tiny Wall Street. See what your trading instincts can do.</p>
           <div className="daily-stock-label"><span>TODAY’S LOCKED PICKS</span><span>SEEDED DAILY</span></div>
           <div className="brief-prices">{market.tickers.map((ticker, index) => <div key={ticker.symbol}><i>0{index + 1}</i><span>{ticker.symbol}</span><b>${market.stocks[ticker.symbol].prices[0].toFixed(2)}</b><small>{ticker.name}</small></div>)}</div>
-          <div className="brief-note"><span>🐱</span><p>Start with <b>$10,000 pretend cash.</b> Buy low, sell high, and race five goofy rivals through the whole market day.</p></div>
+          <div className="brief-note">{profile ? <PixelAvatar avatarConfig={profile.avatarConfig} size={42} /> : <span>🐱</span>}<p>{profile ? <><b>{profile.name}</b>, your character is ready.</> : <>Make a cute character, then start with </>} <b>$10,000 pretend cash.</b> Buy low, sell high, and compare your day with Equal Split.</p></div>
           <div className="brief-actions">
             <button className="primary-button ring-button" onClick={startDaily}>{dailyResult ? 'Watch today’s replay' : 'Start today’s race'} <span>{dailyResult ? '↗' : 'GO!'}</span></button>
             <button className="secondary-button" onClick={() => setHowOpen(true)}>How to play <span>?</span></button>
-            <div className="brief-stat"><strong>03</strong><small>STOCKS · 06 RACERS</small></div>
+            <div className="brief-stat"><strong>03</strong><small>STOCKS · 01 PLAYER</small></div>
           </div>
           <footer className="brief-footer">NO REAL MONEY · JUST PIXEL-SIZED FINANCIAL ADVENTURE</footer>
         </section>
@@ -464,7 +539,7 @@ function App() {
       {session && (
         <section className="trading-app">
           <MarketHud session={session} value={portfolio} returnPercent={returnPercent} onHelp={() => setHowOpen(true)} />
-          <PixelWallStreet racers={currentRacers} tickers={raceTickers} />
+          <PixelWallStreet players={currentPlayers} tickers={raceTickers} />
           <NewsTicker session={session} />
           <div className="market-content">
             <div className="section-heading watch-heading"><span>THREE DAILY STOCKS</span><span>CLICK TO PICK</span></div>
@@ -476,7 +551,7 @@ function App() {
               holdings={session.holdings}
               onSelect={setSelectedTicker}
             />
-            <StockChart stock={activeMarket.stocks[selectedTicker]} minute={minute} shares={currentHolding.shares} averagePrice={currentHolding.averagePrice} />
+            <StockChart stock={activeMarket.stocks[selectedTicker]} minute={minute} shares={currentHolding.shares} averagePrice={currentHolding.averagePrice} trades={session.trades || []} />
             <ControlDeck
               ticker={selectedTicker}
               price={currentPrice}
@@ -493,7 +568,7 @@ function App() {
                 {session.finished && <button onClick={() => setSession((current) => ({ ...current, showResults: true }))}>Watch Day Replay</button>}
                 {session.finished && <button onClick={() => setSession(null)}>Morning briefing</button>}
                 <button onClick={() => setHowOpen(true)}>How to play</button>
-                {!session.finished && <button className="finish-day-button" onClick={() => setSession((current) => advanceSession(current, SESSION_MINUTES - 1))}>Fast-forward to close →</button>}
+                {!session.finished && <button className="finish-day-button" onClick={() => setSession((current) => advanceSession(current, SESSION_MINUTES - 1, profile))}>Fast-forward to close →</button>}
               </div>
             </footer>
           </div>
@@ -501,6 +576,7 @@ function App() {
       )}
 
       {howOpen && <HowToPlayModal onClose={() => setHowOpen(false)} />}
+      {creatorOpen && <CharacterCreator initialProfile={profile} onSave={saveCharacter} onClose={() => setCreatorOpen(false)} />}
       {settingsOpen && <SettingsModal
         apiValue={apiDraft}
         onApiChange={setApiDraft}

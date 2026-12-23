@@ -2,7 +2,7 @@
 
 BellRun is a goofy, daily pixel-art stock race built with React and Vite. Everyone gets the same three seeded stocks, $10,000 in pretend cash, and a crew of five Wall Street oddballs to race from the opening bell to 4:00 PM.
 
-Buy 25%, 50%, or all of your available cash; sell half or all of your shares; then see how you placed against the market-linked rivals and equal-split robot. The day and active portfolio are saved in local storage, and the settings gear can enable a 15-second fast-forward demo.
+Buy 25%, 50%, or all of your available cash; sell half or all of your shares; then watch your custom character track your portfolio through the day. The dashed Equal Split line is a benchmark, not a rival. Your character, day, and portfolio are saved in local storage, and the settings gear can enable a 15-second fast-forward demo.
 
 ## Run locally
 

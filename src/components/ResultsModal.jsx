@@ -99,7 +99,7 @@ export default function ResultsModal({ result, dailyNumber, onClose }) {
   const benchmarkHistory = result.benchmarkHistory || []
   const alpha = result.returnPercent - result.benchmarkReturnPercent
   const gameLabel = `#${dailyNumber}`
-  const share = `BellRun ${gameLabel} 🔔\n${player.name} · ${formatCurrency(result.finalBalance)} (${result.returnPercent >= 0 ? '+' : ''}${result.returnPercent.toFixed(1)}%)\n${alpha >= 0 ? `📈 Beat Equal Split by +${alpha.toFixed(1)}%` : `📉 Equal Split beat you by ${Math.abs(alpha).toFixed(1)}%`}`
+  const share = `Wally ${gameLabel} 🛗\n${player.name} · ${formatCurrency(result.finalBalance)} (${result.returnPercent >= 0 ? '+' : ''}${result.returnPercent.toFixed(1)}%)\n${alpha >= 0 ? `📈 Beat Equal Split by +${alpha.toFixed(1)}%` : `📉 Equal Split beat you by ${Math.abs(alpha).toFixed(1)}%`}`
 
   useEffect(() => {
     let active = true
@@ -123,7 +123,7 @@ export default function ResultsModal({ result, dailyNumber, onClose }) {
       setShareError('')
       window.setTimeout(() => setCopied(false), 1800)
     } catch (error) {
-      console.error('Unable to copy the BellRun result to the clipboard.', error)
+      console.error('Unable to copy the Wally result to the clipboard.', error)
       setShareError('Could not copy the result. Check clipboard permissions and try again.')
     }
   }

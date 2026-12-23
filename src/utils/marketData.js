@@ -139,7 +139,8 @@ export const TICKERS = DEFAULT_SYMBOLS.map((symbol) => COMPANY_BY_SYMBOL.get(sym
 export const SESSION_MINUTES = 390
 export const STARTING_BALANCE = 10000
 export const SESSION_DURATION_MS = 120000
-const CACHE_PREFIX = 'bellrun-market-'
+const CACHE_PREFIX = 'wally-market-'
+const LEGACY_CACHE_PREFIX = 'bellrun-market-'
 const CACHE_VERSION = 3
 
 const NEWS = [
@@ -267,16 +268,26 @@ export function generateMarketDay(dateKey, tickers = TICKERS) {
 
 function readCache(dateKey, tickers) {
   try {
-    const raw = window.localStorage.getItem(cacheKey(dateKey, tickers))
+    const key = cacheKey(dateKey, tickers)
+    let raw = window.localStorage.getItem(key)
+    let legacyKey = null
+    if (!raw) {
+      legacyKey = key.replace(CACHE_PREFIX, LEGACY_CACHE_PREFIX)
+      raw = window.localStorage.getItem(legacyKey)
+    }
     if (!raw) return null
     const cached = JSON.parse(raw)
     const symbols = cached.data.tickers.map((ticker) => ticker.symbol).sort()
     const expected = tickers.map((ticker) => ticker.symbol).sort()
     if (cached.version !== CACHE_VERSION || symbols.length !== expected.length || symbols.some((symbol, index) => symbol !== expected[index])) return null
     if (!tickers.every((ticker) => cached.data.stocks[ticker.symbol]?.prices.length === SESSION_MINUTES)) return null
+    if (legacyKey) {
+      writeCache(dateKey, tickers, cached.data)
+      if (window.localStorage.getItem(key)) window.localStorage.removeItem(legacyKey)
+    }
     return { ...cached.data, tickers }
   } catch (error) {
-    console.error('Unable to read cached BellRun market data.', error)
+    console.error('Unable to read cached Wally market data.', error)
     return null
   }
 }
@@ -285,7 +296,7 @@ function writeCache(dateKey, tickers, data) {
   try {
     window.localStorage.setItem(cacheKey(dateKey, tickers), JSON.stringify({ version: CACHE_VERSION, data }))
   } catch (error) {
-    console.error('Unable to cache BellRun market data.', error)
+    console.error('Unable to cache Wally market data.', error)
   }
 }
 

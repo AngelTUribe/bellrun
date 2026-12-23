@@ -5,9 +5,15 @@ const OUTFIT_COLORS = ['#3b5f9a', '#634a87', '#258058', '#a84258', '#d17936', '#
 export const DEFAULT_AVATAR = {
   species: 'cat',
   skinColor: SKIN_COLORS[0],
-  eyes: 'classic',
+  eyes: 'cute',
   outfit: 'suit',
   outfitColor: OUTFIT_COLORS[0],
+  hairStyle: 'short',
 }
 
-export const AVATAR_OPTIONS = { species: SPECIES, skinColors: SKIN_COLORS, outfitColors: OUTFIT_COLORS }
+export const AVATAR_OPTIONS = {
+  species: SPECIES,
+  skinColors: SKIN_COLORS,
+  outfitColors: OUTFIT_COLORS,
+  hairStyles: ['short', 'curly', 'long', 'ponytail'],
+}

@@ -2,7 +2,7 @@ function money(value) {
   return `$${value.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`
 }
 
-export default function Header({ dateLabel, puzzleNumber, portfolioValue, returnPercent, floorLabel, clock, onSettings, onHelp, onToggleSound, soundMuted = false, landing = false, playerName, signedIn = false, onSignOut, onHome }) {
+export default function Header({ dateLabel, puzzleNumber, portfolioValue, returnPercent, floorLabel, clock, timeLeft = '', timeLeftProgress = 0, timeLeftTone = '', onSettings, onHelp, onToggleSound, soundMuted = false, landing = false, playerName, signedIn = false, onSignOut, onHome }) {
   if (landing) {
     return (
       <header className="wally-landing-corner">
@@ -24,7 +24,15 @@ export default function Header({ dateLabel, puzzleNumber, portfolioValue, return
         <strong>{money(portfolioValue)} <small className={returnPercent >= 0 ? 'gain' : 'loss'}>{returnPercent >= 0 ? '+' : ''}{returnPercent.toFixed(1)}%</small></strong>
       </div>
       <div className="wally-floor-badge">{floorLabel}</div>
-      <div className="wally-clock"><i className={clock === 'READY' ? '' : 'clock-live'} />{clock}</div>
+      <div className={`wally-clock${timeLeftTone ? ` is-${timeLeftTone}` : ''}`}>
+        <span className="clock-current"><i className={clock === 'READY' ? '' : 'clock-live'} />{clock}</span>
+        {timeLeft && (
+          <span className="clock-countdown">
+            <strong>{timeLeft}</strong>
+            <i><b style={{ width: `${timeLeftProgress}%` }} /></i>
+          </span>
+        )}
+      </div>
       <div className="wally-header-actions">
         {onHome && <button type="button" className="wally-home-button" onClick={onHome}>HOME</button>}
         {onHelp && <button className="wally-icon-button help-button" aria-label="How to play" title="How to play" onClick={onHelp}>?</button>}

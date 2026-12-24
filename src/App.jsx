@@ -24,10 +24,9 @@ import {
 } from './utils/marketData.js'
 import { setElevatorSoundMuted } from './utils/elevatorSound.js'
 import { hasCompletedQuickRun, makeRunTimeline } from './utils/groupRace.js'
-import { easternDateKey, marketClockState, previousTradingDate } from './utils/marketClock.js'
+import { easternDateKey, marketClockState, millisecondsUntilMarketClose, previousTradingDate } from './utils/marketClock.js'
 import './App.css'
 
-const API_KEY_STORAGE = 'wally-twelve-data-key'
 const SOUND_MUTED_STORAGE = 'wally-elevator-sound-muted'
 const DISPLAY_NAME_STORAGE = 'wally-display-name'
 const ACTIVE_GROUP_STORAGE = 'wally-active-group'
@@ -54,15 +53,6 @@ function writeStorage(key, value) {
   }
 }
 
-function readApiKey() {
-  try {
-    return window.localStorage.getItem(API_KEY_STORAGE) || import.meta.env.VITE_TWELVE_DATA_KEY || ''
-  } catch (error) {
-    console.error('Unable to read the Wally Twelve Data key.', error)
-    return import.meta.env.VITE_TWELVE_DATA_KEY || ''
-  }
-}
-
 function formatLongDate(date) {
   return new Intl.DateTimeFormat('en-US', {
     month: 'short',
@@ -70,6 +60,20 @@ function formatLongDate(date) {
     year: 'numeric',
     timeZone: 'America/New_York',
   }).format(date)
+}
+
+function formatQuickTimeLeft(milliseconds) {
+  const totalSeconds = Math.ceil(Math.max(0, milliseconds) / 1000)
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = String(totalSeconds % 60).padStart(2, '0')
+  return `${minutes}:${seconds} LEFT`
+}
+
+function formatLiveTimeLeft(milliseconds) {
+  const totalMinutes = Math.ceil(Math.max(0, milliseconds) / 60000)
+  const hours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes % 60
+  return hours ? `${hours}h ${minutes}m LEFT` : `${minutes}m LEFT`
 }
 
 function formatFloor(floor) {
@@ -236,20 +240,25 @@ function restoreSession(mode, tradeDate, market, player) {
   return session
 }
 
-function SettingsModal({ apiValue, onApiChange, onApiSave, onClose, apiStatus, apiError, source }) {
+function SettingsModal({ onClose, onRetry, apiStatus, apiError, source, hasLiveFeed }) {
   return (
     <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <section className="modal-card settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
         <button className="modal-close" onClick={onClose} aria-label="Close settings">×</button>
-        <div className="modal-eyebrow">MARKET SETTINGS</div>
-        <h2 id="settings-title">Choose your<br /><span>price source.</span></h2>
-        <label className="api-label" htmlFor="api-key">OPTIONAL TWELVE DATA API KEY</label>
-        <input id="api-key" className="api-input" type="password" autoComplete="off" placeholder="Paste API key" value={apiValue} onChange={(event) => onApiChange(event.target.value)} />
-        <div className="api-status"><span className={`status-dot ${apiStatus === 'loading' ? 'status-loading' : source === 'Twelve Data' ? 'status-live' : ''}`} />{apiStatus === 'loading' ? 'Loading market candles…' : source === 'Twelve Data' ? 'Twelve Data prices are connected.' : 'Simulated prices are ready to play.'}</div>
+        <div className="modal-eyebrow">MARKET DATA</div>
+        <h2 id="settings-title">Prices, ready<br /><span>to play.</span></h2>
+        <p className="settings-note">Market prices load automatically. Wally works out of the box with built-in simulated data.</p>
+        <div className="api-status">
+          <span className={`status-dot ${apiStatus === 'loading' ? 'status-loading' : source === 'Twelve Data' ? 'status-live' : ''}`} />
+          {apiStatus === 'loading'
+            ? 'Refreshing market prices…'
+            : source === 'Twelve Data'
+              ? 'Configured live market data is connected.'
+              : 'Built-in simulated prices are ready.'}
+        </div>
         {apiError && <p className="api-error" role="alert">{apiError}</p>}
-        <button className="primary-button modal-action" onClick={onApiSave} disabled={apiStatus === 'loading'}>{apiStatus === 'loading' ? 'Loading…' : 'Save price source'} <span>→</span></button>
+        {hasLiveFeed && <button className="primary-button modal-action" onClick={onRetry} disabled={apiStatus === 'loading'}>{apiStatus === 'loading' ? 'Refreshing…' : 'Refresh prices'} <span>↻</span></button>}
         <button className="text-button" onClick={onClose}>Done</button>
-        <p className="settings-note">Your key stays in this browser. Requests go directly to Twelve Data.</p>
       </section>
     </div>
   )
@@ -269,6 +278,7 @@ function NewsTicker({ session }) {
 function App() {
   const [now, setNow] = useState(() => Date.now())
   const today = new Date(now)
+  const apiKey = import.meta.env.VITE_TWELVE_DATA_KEY || ''
   const dateKey = easternDateKey(today)
   const quickTradeDate = previousTradingDate(dateKey)
   const puzzleNumber = dailyNumber(dateKey)
@@ -282,9 +292,7 @@ function App() {
   const initialPlayer = { id: 'guest-player', name: initialDisplayName || 'GUEST' }
   const [market, setMarket] = useState(fallbackMarket)
   const [quickMarket, setQuickMarket] = useState(fallbackQuickMarket)
-  const [apiKey, setApiKey] = useState(readApiKey)
-  const [apiDraft, setApiDraft] = useState(readApiKey)
-  const [apiStatus, setApiStatus] = useState(() => readApiKey() ? 'loading' : 'idle')
+  const [apiStatus, setApiStatus] = useState(() => apiKey ? 'loading' : 'idle')
   const [apiReload, setApiReload] = useState(0)
   const [apiError, setApiError] = useState('')
   const [soundMuted, setSoundMuted] = useState(() => readStorage(SOUND_MUTED_STORAGE, false))
@@ -298,10 +306,12 @@ function App() {
   const [authOpen, setAuthOpen] = useState(false)
   const [authNotice, setAuthNotice] = useState('')
   const [groupsOpen, setGroupsOpen] = useState(false)
+  const [standingsOpen, setStandingsOpen] = useState(false)
   const [groups, setGroups] = useState([])
   const [activeGroupId, setActiveGroupId] = useState(() => readStorage(ACTIVE_GROUP_STORAGE, ''))
   const [standingRows, setStandingRows] = useState([])
   const [groupError, setGroupError] = useState('')
+  const [copiedGroupCodeId, setCopiedGroupCodeId] = useState('')
   const [isEntering, setIsEntering] = useState(false)
   const [handoffActive, setHandoffActive] = useState(false)
   const [nameRequired, setNameRequired] = useState(false)
@@ -309,7 +319,9 @@ function App() {
   const [selectedTicker, setSelectedTicker] = useState(initialMarket.tickers[0].symbol)
   const sessionRef = useRef(session)
   const entryTimeoutRef = useRef(null)
+  const groupCodeCopyTimeoutRef = useRef(null)
   const activeGroup = groups.find((group) => group.id === activeGroupId)
+  const activeGroupCode = String(activeGroup?.invite_code || '').trim().toUpperCase()
   const marketState = marketClockState(today)
   const hasSession = Boolean(session)
   const selectedLiveMarket = market.dateKey === dateKey ? market : fallbackMarket
@@ -334,8 +346,12 @@ function App() {
     sessionRef.current = session
   }, [session])
 
+  useEffect(() => () => {
+    if (groupCodeCopyTimeoutRef.current !== null) window.clearTimeout(groupCodeCopyTimeoutRef.current)
+  }, [])
+
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 5000)
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
   }, [])
 
@@ -750,6 +766,23 @@ function App() {
     setGroupsOpen(true)
   }
 
+  async function copyActiveGroupCode() {
+    if (!activeGroupCode || !activeGroup) return
+    try {
+      await navigator.clipboard.writeText(activeGroupCode)
+      setCopiedGroupCodeId(activeGroup.id)
+      if (groupCodeCopyTimeoutRef.current !== null) window.clearTimeout(groupCodeCopyTimeoutRef.current)
+      groupCodeCopyTimeoutRef.current = window.setTimeout(() => {
+        setCopiedGroupCodeId((current) => current === activeGroup.id ? '' : current)
+        groupCodeCopyTimeoutRef.current = null
+      }, 1600)
+      setGroupError('')
+    } catch (copyError) {
+      console.error('Unable to copy the active Wally group invite code.', copyError)
+      setGroupError('Could not copy the invite code. Check clipboard permissions.')
+    }
+  }
+
   async function handleCreateGroup(name) {
     if (!authUser) throw new Error('Sign in to create a group.')
     const created = await createGroup(name, authUser.id)
@@ -768,23 +801,10 @@ function App() {
     setGroupError('')
   }
 
-  function saveApiKey() {
-    const trimmed = apiDraft.trim()
-    try {
-      if (trimmed) window.localStorage.setItem(API_KEY_STORAGE, trimmed)
-      else window.localStorage.removeItem(API_KEY_STORAGE)
-    } catch (error) {
-      console.error('Unable to save the Wally Twelve Data API key.', error)
-      setApiError('Could not save your API key in this browser.')
-      return
-    }
-    setApiKey(trimmed || import.meta.env.VITE_TWELVE_DATA_KEY || '')
+  function retryMarketData() {
+    if (!apiKey) return
     setApiError('')
-    setApiStatus(trimmed ? 'loading' : 'idle')
-    if (!trimmed) {
-      setMarket(fallbackMarket)
-      setQuickMarket(fallbackQuickMarket)
-    }
+    setApiStatus('loading')
     setApiReload((value) => value + 1)
   }
 
@@ -947,6 +967,30 @@ function App() {
   const clock = session
     ? session.finished || session.liveReviewOnly ? '4:00 PM' : marketTime(session.minute)
     : 'READY'
+  const quickDurationMs = Number(session?.durationMs) || SESSION_DURATION_MS
+  const quickTimeLeftMs = session?.mode === 'quick' && !session.finished
+    ? Math.min(quickDurationMs, Math.max(0, session.startedAt + quickDurationMs - now))
+    : null
+  const liveTimeLeftMs = session?.mode === 'live' && !session.finished && !session.liveReviewOnly
+    ? millisecondsUntilMarketClose(today)
+    : null
+  const timeLeft = !session
+    ? ''
+    : session.mode === 'quick'
+      ? session.finished ? 'DONE' : formatQuickTimeLeft(quickTimeLeftMs)
+      : liveTimeLeftMs === null || marketState.isAfterClose || marketState.isWeekend
+        ? 'CLOSED'
+        : formatLiveTimeLeft(liveTimeLeftMs)
+  const timeLeftProgress = quickTimeLeftMs !== null
+    ? Math.max(0, Math.min(100, (quickTimeLeftMs / quickDurationMs) * 100))
+    : liveTimeLeftMs !== null
+      ? Math.max(0, Math.min(100, (liveTimeLeftMs / (390 * 60000)) * 100))
+      : 0
+  const timeLeftSeconds = quickTimeLeftMs !== null
+    ? Math.ceil(quickTimeLeftMs / 1000)
+    : liveTimeLeftMs !== null ? Math.ceil(liveTimeLeftMs / 1000) : Infinity
+  const timeLeftTone = timeLeftSeconds <= 5 ? 'critical' : timeLeftSeconds <= 15 ? 'urgent' : ''
+  const hasGroupStandings = Boolean((authUser && activeGroup) || markerRows.length)
 
   return (
     <main className={`wally-app${session ? '' : ' wally-app-landing'}${isEntering ? ' wally-app-entering' : ''}${session?.finished ? ' is-session-finished' : ''}`}>
@@ -980,7 +1024,7 @@ function App() {
         returnPercent={returnPercent}
         floorLabel={formatFloor(floor)}
         clock={clock}
-        onSettings={() => { setApiDraft(apiKey); setSettingsOpen(true) }}
+        onSettings={() => setSettingsOpen(true)}
         onHelp={() => setHowOpen(true)}
         onToggleSound={() => setSoundMuted((muted) => !muted)}
         soundMuted={soundMuted}
@@ -989,20 +1033,37 @@ function App() {
         signedIn={Boolean(authUser)}
         onSignOut={handleSignOut}
         onHome={session ? handleReturnHome : undefined}
+        timeLeft={timeLeft}
+        timeLeftProgress={timeLeftProgress}
+        timeLeftTone={timeLeftTone}
       />
 
       {!session && (
         <>
           <nav className="landing-account-actions" aria-label="Groups and account">
-            <button
-              type="button"
-              className="landing-nav-button landing-groups-button"
-              onClick={openGroups}
-              title={activeGroup ? `Active group: ${activeGroup.name}` : 'Open groups'}
-              aria-label={activeGroup ? `Groups, active group ${activeGroup.name}` : 'Groups'}
-            >
-              GROUPS <small>{activeGroup ? 'ACTIVE' : groups.length ? 'SELECT' : '+'}</small>
-            </button>
+            <div className="landing-group-control">
+              <button
+                type="button"
+                className="landing-nav-button landing-groups-button"
+                onClick={openGroups}
+                title={activeGroup ? `Active group: ${activeGroup.name} · Code: ${activeGroupCode}` : 'Open groups'}
+                aria-label={activeGroup ? `Groups, active group ${activeGroup.name}, code ${activeGroupCode}` : 'Groups'}
+              >
+                GROUPS <small>{activeGroup ? 'ACTIVE' : groups.length ? 'SELECT' : '+'}</small>
+              </button>
+              {activeGroup && (
+                <button
+                  type="button"
+                  className="landing-active-group-code"
+                  onClick={copyActiveGroupCode}
+                  disabled={!activeGroupCode}
+                  aria-label={`Copy invite code ${activeGroupCode} for ${activeGroup.name}`}
+                  title={`Copy invite code for ${activeGroup.name}`}
+                >
+                  {copiedGroupCodeId === activeGroup.id ? 'COPIED!' : `CODE: ${activeGroupCode || 'UNAVAILABLE'}`}
+                </button>
+              )}
+            </div>
             {authUser ? (
               <>
                 <button type="button" className="landing-account-name" onClick={() => setNameEditing(true)} title="Edit display name">@{playerName}</button>
@@ -1069,14 +1130,21 @@ function App() {
             <button className="landing-start" onClick={beginTrading} disabled={isEntering}>
               ▲ {mode === 'live' && activeGroup ? 'ENTER ELEVATOR' : 'BEGIN TRADING'} ▲
             </button>
+            {hasGroupStandings && (
+              <button className="landing-standings-button" type="button" onClick={() => setStandingsOpen(true)}>
+                STANDINGS
+              </button>
+            )}
           </section>
-          {authUser && activeGroup && (
+          {hasGroupStandings && (
             <GroupStandings
               groups={groups}
               activeGroupId={activeGroupId}
               rows={markerRows}
-              userId={authUser.id}
+              userId={authUser?.id || ''}
               mode={mode}
+              isOpen={standingsOpen}
+              onClose={() => setStandingsOpen(false)}
             />
           )}
           {groupError && <div className="group-sync-alert" role="status">{groupError}</div>}
@@ -1109,13 +1177,12 @@ function App() {
       )}
       {settingsOpen && (
         <SettingsModal
-          apiValue={apiDraft}
-          onApiChange={setApiDraft}
-          onApiSave={saveApiKey}
           onClose={() => setSettingsOpen(false)}
+          onRetry={retryMarketData}
           apiStatus={apiStatus}
           apiError={apiError}
           source={(mode === 'quick' ? selectedQuickMarket : selectedLiveMarket).source}
+          hasLiveFeed={Boolean(apiKey)}
         />
       )}
     </main>

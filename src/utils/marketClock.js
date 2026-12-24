@@ -9,6 +9,7 @@ function getEasternParts(date) {
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
+    second: '2-digit',
     hourCycle: 'h23',
   }).formatToParts(date)
   return Object.fromEntries(values.map(({ type, value }) => [type, value]))
@@ -45,4 +46,10 @@ export function marketClockState(date = new Date()) {
     isWeekend: !isWeekday,
     timeZone: EASTERN_TIME_ZONE,
   }
+}
+
+export function millisecondsUntilMarketClose(date = new Date()) {
+  const parts = getEasternParts(date)
+  const secondsOfDay = Number(parts.hour) * 3600 + Number(parts.minute) * 60 + Number(parts.second)
+  return Math.max(0, (16 * 3600 - secondsOfDay) * 1000 - date.getMilliseconds())
 }

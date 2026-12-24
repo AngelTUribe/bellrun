@@ -38,7 +38,7 @@ export default function Watchlist({
         const holdingValue = holding.shares * price
         const maxAllocation = Math.max(0, cash + holdingValue)
         const presets = [
-          ['0%', 0],
+          ['SELL ALL', 0],
           ['25%', maxAllocation * 0.25],
           ['50%', maxAllocation * 0.5],
           ['MAX', maxAllocation],
@@ -71,7 +71,7 @@ export default function Watchlist({
                   key={label}
                   type="button"
                   onClick={() => onAllocate(ticker.symbol, amount)}
-                  disabled={locked || (label === '0%' ? holding.shares <= 0 : maxAllocation < 1)}
+                  disabled={locked || (label === 'SELL ALL' ? holding.shares <= 0 : maxAllocation < 1)}
                 >
                   {label}
                 </button>

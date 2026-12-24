@@ -51,7 +51,7 @@ export default function QuickTradeBar({
               setDraft(null)
             }}
           >
-            $0 / SELL ALL
+            SELL ALL
           </button>
           <button
             type="button"

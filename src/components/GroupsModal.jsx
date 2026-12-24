@@ -10,7 +10,7 @@ export default function GroupsModal({ groups, activeGroupId, onSelect, onCreate,
   const [groupName, setGroupName] = useState('')
   const [inviteCode, setInviteCode] = useState('')
   const [busy, setBusy] = useState(false)
-  const [copiedId, setCopiedId] = useState('')
+  const [copiedKey, setCopiedKey] = useState('')
   const [localError, setLocalError] = useState('')
 
   async function create(event) {
@@ -43,15 +43,21 @@ export default function GroupsModal({ groups, activeGroupId, onSelect, onCreate,
     }
   }
 
-  async function copyInvite(group) {
+  async function copyGroupValue(group, kind) {
+    const code = String(group.invite_code || '').trim().toUpperCase()
+    if (!code) {
+      setLocalError('This group does not have an invite code.')
+      return
+    }
+    const key = `${group.id}:${kind}`
     try {
-      await navigator.clipboard.writeText(inviteUrl(group.invite_code))
-      setCopiedId(group.id)
-      window.setTimeout(() => setCopiedId(''), 1600)
+      await navigator.clipboard.writeText(kind === 'code' ? code : inviteUrl(code))
+      setCopiedKey(key)
+      window.setTimeout(() => setCopiedKey((current) => current === key ? '' : current), 1600)
       setLocalError('')
     } catch (copyError) {
-      console.error('Unable to copy the Wally group invite link.', copyError)
-      setLocalError('Could not copy the invite link. Check clipboard permissions.')
+      console.error(`Unable to copy the Wally group invite ${kind}.`, copyError)
+      setLocalError(`Could not copy the invite ${kind}. Check clipboard permissions.`)
     }
   }
 
@@ -65,16 +71,28 @@ export default function GroupsModal({ groups, activeGroupId, onSelect, onCreate,
         {(error || localError) && <p className="form-error" role="alert">{localError || error}</p>}
         <div className="group-list">
           {groups.length === 0 && <p className="group-empty">No groups yet. Create one or join with an invite code.</p>}
-          {groups.map((group) => (
-            <article key={group.id} className={`group-row${group.id === activeGroupId ? ' active' : ''}`}>
-              <button type="button" className="group-select" onClick={() => onSelect(group.id)} aria-pressed={group.id === activeGroupId}>
-                <strong>{group.name}</strong><small>{group.id === activeGroupId ? 'ACTIVE GROUP' : 'SELECT GROUP'}</small>
-              </button>
-              <button type="button" className="group-copy" onClick={() => copyInvite(group)}>
-                {copiedId === group.id ? 'COPIED!' : 'COPY INVITE'}
-              </button>
-            </article>
-          ))}
+          {groups.map((group) => {
+            const code = String(group.invite_code || '').trim().toUpperCase()
+            return (
+              <article key={group.id} className={`group-row${group.id === activeGroupId ? ' active' : ''}`}>
+                <button type="button" className="group-select" onClick={() => onSelect(group.id)} aria-pressed={group.id === activeGroupId}>
+                  <span className="group-name-code">
+                    <strong>{group.name}</strong>
+                    <span className="group-code-pill">CODE: {code || 'UNAVAILABLE'}</span>
+                  </span>
+                  <small>{group.id === activeGroupId ? 'ACTIVE GROUP' : 'SELECT GROUP'}</small>
+                </button>
+                <div className="group-copy-actions">
+                  <button type="button" className="group-copy group-copy-code" onClick={() => copyGroupValue(group, 'code')} disabled={!code} aria-label={`Copy invite code for ${group.name}`}>
+                    {copiedKey === `${group.id}:code` ? 'COPIED!' : 'COPY CODE'}
+                  </button>
+                  <button type="button" className="group-copy group-copy-link" onClick={() => copyGroupValue(group, 'link')} disabled={!code} aria-label={`Copy invite link for ${group.name}`}>
+                    {copiedKey === `${group.id}:link` ? 'COPIED!' : 'COPY LINK'}
+                  </button>
+                </div>
+              </article>
+            )
+          })}
         </div>
         <form className="group-form" onSubmit={create}>
           <label className="account-field">CREATE A GROUP

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import ControlDeck from './ControlDeck.jsx'
 import ElevatorSummary from './ElevatorSummary.jsx'
 import GroupRaceLeaderboard from './GroupRaceLeaderboard.jsx'
+import MobileTradingPanel from './MobileTradingPanel.jsx'
 import PortfolioChart from './PortfolioChart.jsx'
 import QuickTradeBar from './QuickTradeBar.jsx'
 import Watchlist from './Watchlist.jsx'
@@ -30,6 +31,7 @@ export default function ElevatorWorld({
   onCloseChart,
   onAllocate,
   onSell,
+  onEvenSplit,
   onLockTrades,
   onSelectChartTicker,
   onReturnToSkyline,
@@ -48,7 +50,6 @@ export default function ElevatorWorld({
   const [direction, setDirection] = useState(0)
   const [rumbling, setRumbling] = useState(false)
   const [summaryVisible, setSummaryVisible] = useState(false)
-  const [mobilePanelTab, setMobilePanelTab] = useState('trade')
   const arriving = Boolean(session?.finished && session.result)
 
   useEffect(() => {
@@ -151,66 +152,35 @@ export default function ElevatorWorld({
         {market && !session?.finished && (
           <>
             <section className="elevator-left-panel" aria-label="Live trading controls">
-              <div className="mobile-panel-tabs" role="tablist" aria-label="Elevator panel">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={mobilePanelTab === 'trade'}
-                  className={mobilePanelTab === 'trade' ? 'active' : ''}
-                  onClick={() => setMobilePanelTab('trade')}
-                >
-                  TRADE
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={mobilePanelTab === 'chart'}
-                  className={mobilePanelTab === 'chart' ? 'active' : ''}
-                  onClick={() => setMobilePanelTab('chart')}
-                >
-                  CHART
-                </button>
+              <div className="mobile-trading-content">
+                <MobileTradingPanel
+                  session={session}
+                  selectedTicker={selectedTicker}
+                  onSelectStock={onSelectStock}
+                  onSelectChartTicker={onSelectChartTicker}
+                  onAllocate={onAllocate}
+                  onSell={onSell}
+                  onEvenSplit={onEvenSplit}
+                  onLockTrades={onLockTrades}
+                />
               </div>
-              <div className="mobile-panel-body">
-                <div className={`mobile-trade-content${mobilePanelTab === 'trade' ? ' is-active' : ''}`}>
-                  <Watchlist
-                    stocks={market.tickers}
-                    market={market}
-                    minute={session.minute}
-                    selected={selectedTicker}
-                    holdings={session.holdings}
-                    cash={session.cash}
-                    locked={session.tradingLocked || session.finished}
-                    onSelect={onSelectStock}
-                    onAllocate={onAllocate}
-                  />
-                  <ControlDeck
-                    locked={session.tradingLocked || session.finished}
-                    disabled={session.finished}
-                    onLockTrades={onLockTrades}
-                  />
-                </div>
-                <div className={`mobile-chart-content${mobilePanelTab === 'chart' ? ' is-active' : ''}`}>
-                  {ticker && (
-                    <>
-                      <PortfolioChart
-                        session={session}
-                        selectedTicker={selectedTicker}
-                        onSelectTicker={onSelectChartTicker}
-                        initialTab="portfolio"
-                      />
-                      <QuickTradeBar
-                        stock={ticker}
-                        price={ticker.prices[Math.max(0, session.minute)]}
-                        holding={session.holdings[selectedTicker]}
-                        cash={session.cash}
-                        locked={session.tradingLocked || session.finished}
-                        onAllocate={onAllocate}
-                        onSell={onSell}
-                      />
-                    </>
-                  )}
-                </div>
+              <div className="desktop-trading-content">
+                <Watchlist
+                  stocks={market.tickers}
+                  market={market}
+                  minute={session.minute}
+                  selected={selectedTicker}
+                  holdings={session.holdings}
+                  cash={session.cash}
+                  locked={session.tradingLocked || session.finished}
+                  onSelect={onSelectStock}
+                  onAllocate={onAllocate}
+                />
+                <ControlDeck
+                  locked={session.tradingLocked || session.finished}
+                  disabled={session.finished}
+                  onLockTrades={onLockTrades}
+                />
               </div>
             </section>
             {chartOpen && ticker && (

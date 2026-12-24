@@ -12,10 +12,12 @@ export default function QuickTradeBar({
   locked,
   onAllocate,
   onSell,
+  mobileLayout = false,
 }) {
   const holdingValue = (holding?.shares || 0) * price
   const maximum = Math.max(0, cash + holdingValue)
   const [draft, setDraft] = useState(null)
+  const inputId = `${mobileLayout ? 'mobile-' : ''}quick-allocation-${stock.symbol}`
   const allocation = Math.min(
     maximum,
     draft?.symbol === stock.symbol ? draft.value : holdingValue,
@@ -24,6 +26,70 @@ export default function QuickTradeBar({
   function applyPreset(fraction) {
     onAllocate(stock.symbol, maximum * fraction)
     setDraft(null)
+  }
+
+  function applyDraft() {
+    if (draft?.symbol !== stock.symbol) return
+    onAllocate(stock.symbol, allocation)
+    setDraft(null)
+  }
+
+  if (mobileLayout) {
+    return (
+      <section className="quick-trade-bar mobile-quick-trade-bar" aria-label={`Quick trade ${stock.symbol}`}>
+        <div className="mobile-position-readout">
+          <span>{stock.symbol} POSITION: {holdingValue > 0 ? money(holdingValue) : 'No shares yet'}</span>
+          <strong>TARGET {money(allocation)}</strong>
+        </div>
+        <div className="quick-trade-actions" aria-label="Allocation and sell actions">
+          <button
+            type="button"
+            className="quick-trade-sell"
+            disabled={locked || !holding?.shares}
+            onClick={() => {
+              onAllocate(stock.symbol, 0)
+              setDraft(null)
+            }}
+          >
+            $0 / SELL ALL
+          </button>
+          <button
+            type="button"
+            className="quick-trade-sell"
+            disabled={locked || !holding?.shares}
+            onClick={() => onSell(stock.symbol, 0.5)}
+          >
+            SELL ½
+          </button>
+          {[['25%', .25], ['50%', .5], ['MAX', 1]].map(([label, fraction]) => (
+            <button
+              key={label}
+              type="button"
+              disabled={locked || maximum < 1}
+              onClick={() => applyPreset(fraction)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="quick-trade-slider mobile-quick-trade-slider">
+          <input
+            id={inputId}
+            type="range"
+            min="0"
+            max={Math.round(maximum)}
+            step="100"
+            value={Math.round(allocation)}
+            disabled={locked || maximum < 1}
+            aria-label={`${stock.symbol} target allocation`}
+            aria-valuetext={money(allocation)}
+            onChange={(event) => setDraft({ symbol: stock.symbol, value: Number(event.target.value) })}
+            onPointerUp={applyDraft}
+            onKeyUp={applyDraft}
+          />
+        </div>
+      </section>
+    )
   }
 
   return (
@@ -57,12 +123,12 @@ export default function QuickTradeBar({
         </button>
       </div>
       <div className="quick-trade-slider">
-        <label htmlFor={`quick-allocation-${stock.symbol}`}>
+        <label htmlFor={inputId}>
           <span>{stock.symbol} ALLOCATION</span>
           <strong>{money(allocation)}</strong>
         </label>
         <input
-          id={`quick-allocation-${stock.symbol}`}
+          id={inputId}
           type="range"
           min="0"
           max={Math.round(maximum)}

@@ -96,40 +96,44 @@ export default function PortfolioChart({
   selectedTicker,
   onSelectTicker,
   initialTab = 'portfolio',
+  activeTab: controlledTab,
+  hideTabs = false,
 }) {
   const [activeTab, setActiveTab] = useState(initialTab)
-  const visibleTab = activeTab !== 'portfolio' && activeTab !== selectedTicker ? selectedTicker : activeTab
+  const visibleTab = controlledTab ?? (activeTab !== 'portfolio' && activeTab !== selectedTicker ? selectedTicker : activeTab)
   const market = session.market
   const selectedStock = market.stocks[visibleTab]
 
   return (
     <div className="portfolio-chart-shell">
-      <div className="portfolio-chart-tabs" role="tablist" aria-label="Chart selection">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={visibleTab === 'portfolio'}
-          className={visibleTab === 'portfolio' ? 'active' : ''}
-          onClick={() => setActiveTab('portfolio')}
-        >
-          PORTFOLIO
-        </button>
-        {market.tickers.map((ticker) => (
+      {!hideTabs && (
+        <div className="portfolio-chart-tabs" role="tablist" aria-label="Chart selection">
           <button
-            key={ticker.symbol}
             type="button"
             role="tab"
-            aria-selected={visibleTab === ticker.symbol}
-            className={visibleTab === ticker.symbol ? 'active' : ''}
-            onClick={() => {
-              setActiveTab(ticker.symbol)
-              onSelectTicker(ticker.symbol)
-            }}
+            aria-selected={visibleTab === 'portfolio'}
+            className={visibleTab === 'portfolio' ? 'active' : ''}
+            onClick={() => setActiveTab('portfolio')}
           >
-            {ticker.symbol}
+            PORTFOLIO
           </button>
-        ))}
-      </div>
+          {market.tickers.map((ticker) => (
+            <button
+              key={ticker.symbol}
+              type="button"
+              role="tab"
+              aria-selected={visibleTab === ticker.symbol}
+              className={visibleTab === ticker.symbol ? 'active' : ''}
+              onClick={() => {
+                setActiveTab(ticker.symbol)
+                onSelectTicker(ticker.symbol)
+              }}
+            >
+              {ticker.symbol}
+            </button>
+          ))}
+        </div>
+      )}
       {visibleTab === 'portfolio'
         ? <PortfolioValueChart session={session} />
         : <StockChart

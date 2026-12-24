@@ -308,6 +308,7 @@ function App() {
   const [session, setSession] = useState(() => restoreSession(initialMode, initialDate, initialMarket, initialPlayer))
   const [selectedTicker, setSelectedTicker] = useState(initialMarket.tickers[0].symbol)
   const sessionRef = useRef(session)
+  const entryTimeoutRef = useRef(null)
   const activeGroup = groups.find((group) => group.id === activeGroupId)
   const marketState = marketClockState(today)
   const hasSession = Boolean(session)
@@ -663,6 +664,29 @@ function App() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [session, settingsOpen, howOpen, authOpen, groupsOpen])
 
+  function handleReturnHome() {
+    const activeSession = sessionRef.current || session
+    if (entryTimeoutRef.current !== null) {
+      window.clearTimeout(entryTimeoutRef.current)
+      entryTimeoutRef.current = null
+    }
+    if (activeSession) {
+      try {
+        window.localStorage.removeItem(sessionStorageKey(activeSession.mode, activeSession.tradeDate))
+      } catch (error) {
+        console.error('Unable to clear the saved Wally session.', error)
+      }
+    }
+
+    sessionRef.current = null
+    setSession(null)
+    setChartOpen(false)
+    setSelectedTicker((mode === 'quick' ? selectedQuickMarket : selectedLiveMarket).tickers[0].symbol)
+    setIsEntering(false)
+    setHandoffActive(false)
+    setNameRequired(false)
+  }
+
   function beginTrading() {
     if (isEntering || session) return
     if (!displayName.trim()) {
@@ -671,7 +695,8 @@ function App() {
       return
     }
     setIsEntering(true)
-    window.setTimeout(() => {
+    entryTimeoutRef.current = window.setTimeout(() => {
+      entryTimeoutRef.current = null
       startGame()
       setIsEntering(false)
       setHandoffActive(true)
@@ -802,6 +827,65 @@ function App() {
     })
   }
 
+  function evenSplit() {
+    setSession((current) => {
+      if (!current || current.finished || current.tradingLocked) return current
+      const tickers = current.market.tickers
+      const targetValue = portfolioValue(current.cash, current.holdings, current.market, current.minute) / tickers.length
+      const holdings = { ...current.holdings }
+      const trades = [...current.trades]
+      let cash = current.cash
+      let tradesUsed = 0
+
+      for (const ticker of tickers) {
+        const price = current.market.stocks[ticker.symbol].prices[current.minute]
+        const holding = current.holdings[ticker.symbol] || { shares: 0, averagePrice: 0 }
+        if (!price) continue
+        const targetShares = targetValue / price
+        const shareChange = targetShares - holding.shares
+        if (Math.abs(shareChange * price) < 1) continue
+
+        if (shareChange > 0) {
+          const shares = holding.shares + shareChange
+          const averagePrice = (holding.shares * holding.averagePrice + shareChange * price) / shares
+          cash -= shareChange * price
+          holdings[ticker.symbol] = { shares, averagePrice }
+          trades.push({
+            ticker: ticker.symbol,
+            action: 'buy',
+            minute: current.minute,
+            price,
+            shares: shareChange,
+            averagePrice,
+          })
+        } else {
+          const sold = -shareChange
+          const shares = Math.max(0, holding.shares - sold)
+          cash += sold * price
+          holdings[ticker.symbol] = { shares, averagePrice: shares ? holding.averagePrice : 0 }
+          trades.push({
+            ticker: ticker.symbol,
+            action: 'sell',
+            minute: current.minute,
+            price,
+            shares: sold,
+            averagePrice: holding.averagePrice,
+          })
+        }
+        tradesUsed += 1
+      }
+
+      if (!tradesUsed) return current
+      return {
+        ...current,
+        cash: Math.max(0, cash),
+        holdings,
+        trades,
+        tradesUsed: current.tradesUsed + tradesUsed,
+      }
+    })
+  }
+
   function sellStock(symbol, fraction) {
     setSession((current) => {
       if (!current || current.finished || current.tradingLocked) return current
@@ -865,7 +949,7 @@ function App() {
     : 'READY'
 
   return (
-    <main className={`wally-app${session ? '' : ' wally-app-landing'}${isEntering ? ' wally-app-entering' : ''}`}>
+    <main className={`wally-app${session ? '' : ' wally-app-landing'}${isEntering ? ' wally-app-entering' : ''}${session?.finished ? ' is-session-finished' : ''}`}>
       {session ? (
         <ElevatorWorld
           portfolioValue={portfolio}
@@ -878,13 +962,14 @@ function App() {
           onCloseChart={() => setChartOpen(false)}
           onAllocate={allocateStock}
           onSell={sellStock}
+          onEvenSplit={evenSplit}
           onLockTrades={lockTrades}
           onSelectChartTicker={setSelectedTicker}
           dailyNumber={puzzleNumber}
           groupName={authUser ? activeGroup?.name || '' : ''}
           groupRows={standingRows}
           userId={authUser?.id || ''}
-          onReturnToSkyline={() => { setChartOpen(false); setSession(null) }}
+          onReturnToSkyline={handleReturnHome}
         />
       ) : <PixelSkylineBg isEntering={isEntering} />}
 
@@ -903,6 +988,7 @@ function App() {
         playerName={playerName}
         signedIn={Boolean(authUser)}
         onSignOut={handleSignOut}
+        onHome={session ? handleReturnHome : undefined}
       />
 
       {!session && (

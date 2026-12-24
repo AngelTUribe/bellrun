@@ -2,7 +2,7 @@ function money(value) {
   return `$${value.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`
 }
 
-export default function Header({ dateLabel, puzzleNumber, portfolioValue, returnPercent, floorLabel, clock, onSettings, onHelp, onToggleSound, soundMuted = false, landing = false, playerName, signedIn = false, onSignOut }) {
+export default function Header({ dateLabel, puzzleNumber, portfolioValue, returnPercent, floorLabel, clock, onSettings, onHelp, onToggleSound, soundMuted = false, landing = false, playerName, signedIn = false, onSignOut, onHome }) {
   if (landing) {
     return (
       <header className="wally-landing-corner">
@@ -14,7 +14,7 @@ export default function Header({ dateLabel, puzzleNumber, portfolioValue, return
 
   return (
     <header className="wally-topbar">
-      <a className="wally-wordmark" href="#" onClick={(event) => event.preventDefault()} aria-label="Wally home">
+      <a className="wally-wordmark" href="#" onClick={(event) => { event.preventDefault(); onHome?.() }} aria-label="Return to skyline home">
         <span className="wally-logo-mark" aria-hidden="true"><i /><i /><i /></span>
         <span>WALLY</span>
       </a>
@@ -26,6 +26,7 @@ export default function Header({ dateLabel, puzzleNumber, portfolioValue, return
       <div className="wally-floor-badge">{floorLabel}</div>
       <div className="wally-clock"><i className={clock === 'READY' ? '' : 'clock-live'} />{clock}</div>
       <div className="wally-header-actions">
+        {onHome && <button type="button" className="wally-home-button" onClick={onHome}>HOME</button>}
         {onHelp && <button className="wally-icon-button help-button" aria-label="How to play" title="How to play" onClick={onHelp}>?</button>}
         <span className="wally-player-name">{playerName}</span>
         {signedIn && onSignOut && <button className="wally-icon-button" onClick={onSignOut} title="Sign out" aria-label="Sign out">↪</button>}

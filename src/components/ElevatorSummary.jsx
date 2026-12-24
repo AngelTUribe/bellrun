@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react'
 import { dailyNumber as getDailyNumber, SESSION_MINUTES, STARTING_BALANCE } from '../utils/marketData.js'
 import { hasCompletedQuickRun } from '../utils/groupRace.js'
+import { playFloorDing } from '../utils/elevatorSound.js'
 
 const CHART = { width: 700, height: 250, left: 16, right: 684, top: 28, bottom: 202 }
 const RACE_COLORS = ['#5a9e91', '#d4a955', '#647b88', '#ad7855', '#718d62']
@@ -16,7 +17,8 @@ function money(value) {
 }
 
 function floorLabel(floor) {
-  return floor < 0 ? `B${Math.abs(floor)}` : `FL ${floor}`
+  if (floor < 0) return `B${Math.abs(floor)}`
+  return floor > 0 ? `FL +${floor}` : 'FL 0'
 }
 
 function expandHistory(history) {
@@ -126,6 +128,71 @@ function markerLabel(label, x, y, color, index = 0) {
   )
 }
 
+function TowerLandingReveal({ finalFloor, animatedFloor, finalValue, animatedValue, playerName, otherPlayers, landed, profitSign }) {
+  const maxFloor = Math.max(5, Math.abs(finalFloor), ...otherPlayers.map((player) => Math.abs(player.floor)))
+  const zeroY = 132
+  const floorY = (floor) => zeroY - (floor / maxFloor) * 105
+  const tickStep = Math.max(1, Math.ceil(maxFloor / 5))
+  const tickFloors = Array.from({ length: Math.floor(maxFloor / tickStep) * 2 + 1 }, (_, index) => (
+    (Math.floor(maxFloor / tickStep) - index) * tickStep
+  ))
+  if (!tickFloors.includes(0)) tickFloors.push(0)
+  const userY = floorY(animatedFloor)
+  const userLabelY = Math.max(3, Math.min(228, userY - 16))
+  const landingTone = profitSign > 0 ? 'is-positive' : profitSign < 0 ? 'is-negative' : 'is-neutral'
+  const userColor = '#d4a955'
+
+  return (
+    <aside className="summary-tower" aria-label={`Tower landing at ${floorLabel(finalFloor)}`}>
+      <div className="summary-tower-heading">
+        <strong>YOUR FLOOR</strong>
+        <span>{floorLabel(finalFloor)}</span>
+      </div>
+      <svg className="summary-tower-art" viewBox="0 0 250 264" role="img" aria-label={`Climbing from floor zero to ${floorLabel(finalFloor)}`}>
+        <path d="M48 24 75 4l27 20" className="summary-tower-spire" />
+        <rect x="48" y="24" width="54" height="220" className="summary-tower-building" />
+        {Array.from({ length: 9 }, (_, index) => (
+          <g key={index} className="summary-tower-window-row">
+            <rect x="56" y={35 + index * 22} width="11" height="13" />
+            <rect x="82" y={35 + index * 22} width="11" height="13" />
+          </g>
+        ))}
+        {tickFloors.map((floor) => {
+          const y = floorY(floor)
+          return (
+            <g key={floor} className={floor === 0 ? 'summary-tower-tick is-zero' : 'summary-tower-tick'}>
+              <line x1="39" x2="110" y1={y} y2={y} />
+              <text x="34" y={y + 3} textAnchor="end">{floor === 0 ? '0' : floor > 0 ? `+${floor}` : `${floor}`}</text>
+            </g>
+          )
+        })}
+        <text x="75" y={zeroY - 4} textAnchor="middle" className="summary-tower-zero-label">FL 0 · $0</text>
+        <path d="M48 24 75 4l27 20" className="summary-tower-spire-cap" />
+        {otherPlayers.slice(0, 5).map((player, index) => {
+          const y = floorY(player.floor)
+          const name = player.name.length > 8 ? `${player.name.slice(0, 7)}…` : player.name
+          return (
+            <g className="summary-other-marker" key={player.id}>
+              <title>{`${player.name}: ${money(player.finalValue)} · ${floorLabel(player.floor)}`}</title>
+              <line x1="102" x2="111" y1={y} y2={y} stroke={player.color} />
+              <circle cx="112" cy={y} r="3.5" fill={player.color} />
+              <text x="120" y={Math.max(11, Math.min(251, y + (index % 2 ? 11 : -4)))} fill={player.color}>{name}</text>
+            </g>
+          )
+        })}
+        <line x1="102" x2="111" y1={userY} y2={userY} className={`summary-user-marker-line${landed ? ` is-landed ${landingTone}` : ''}`} />
+        <circle cx="112" cy={userY} r="5" fill={userColor} className={`summary-user-marker-dot${landed ? ` is-landed ${landingTone}` : ''}`} />
+        <g className={`summary-user-marker-label${landed ? ` is-landed ${landingTone}` : ''}`} transform={`translate(119 ${userLabelY})`}>
+          <rect width="126" height="34" rx="2" />
+          <text x="5" y="12" className="summary-user-marker-name">{playerName.length > 15 ? `${playerName.slice(0, 14)}…` : playerName}</text>
+          <text x="5" y="27" className="summary-user-marker-value">{money(animatedValue)} · {floorLabel(Math.round(animatedFloor))}</text>
+        </g>
+      </svg>
+      <span className="summary-tower-base">{money(finalValue)} FINAL VALUE</span>
+    </aside>
+  )
+}
+
 export default function ElevatorSummary({
   result,
   dailyNumber,
@@ -138,6 +205,7 @@ export default function ElevatorSummary({
   const [shareError, setShareError] = useState('')
   const [replayProgress, setReplayProgress] = useState(0)
   const [replayKey, setReplayKey] = useState(0)
+  const [revealProgress, setRevealProgress] = useState(0)
   const clipId = `race-clip-${useId().replace(/:/g, '')}`
   const history = useMemo(() => expandHistory(result.history), [result.history])
   const equalSplit = useMemo(() => makeEqualSplitHistory(result.tickers), [result.tickers])
@@ -146,6 +214,11 @@ export default function ElevatorSummary({
   const finalValue = numberOr(result.finalBalance, STARTING_BALANCE)
   const finalFloor = Math.round((finalValue - STARTING_BALANCE) / 10)
   const profit = finalValue - STARTING_BALANCE
+  const finalPercent = (profit / STARTING_BALANCE) * 100
+  const animatedProfit = profit * revealProgress
+  const animatedFloor = finalFloor * revealProgress
+  const animatedValue = STARTING_BALANCE + animatedProfit
+  const landed = revealProgress >= 1
   const peakValue = Math.max(...history.map((point) => point.value), STARTING_BALANCE)
   const peakFloor = Math.round((peakValue - STARTING_BALANCE) / 10)
   const stockRows = (result.tickers || []).map((ticker) => {
@@ -161,12 +234,17 @@ export default function ElevatorSummary({
         && (!row.mode || row.mode === result.mode)
         && (!row.trade_date || row.trade_date === result.tradeDate)
       ))
-      .map((row, index) => ({
-        id: row.user_id || `group-${index}`,
-        name: row.display_name || 'Trader',
-        color: RACE_COLORS[index % RACE_COLORS.length],
-        points: runPoints(row),
-      }))
+      .map((row, index) => {
+        const finalValue = numberOr(row.current_value, STARTING_BALANCE * (1 + numberOr(row.pnl_percent) / 100))
+        return {
+          id: row.user_id || `group-${index}`,
+          name: row.display_name || 'Trader',
+          color: RACE_COLORS[index % RACE_COLORS.length],
+          points: runPoints(row),
+          floor: Math.round(numberOr(row.current_floor, (finalValue - STARTING_BALANCE) / 10)),
+          finalValue,
+        }
+      })
   }, [groupName, groupRows, result.mode, result.tradeDate, userId])
   const allRaceValues = [
     ...history.map((point) => point.value),
@@ -215,6 +293,27 @@ export default function ElevatorSummary({
   useEffect(() => {
     let frame = 0
     let start
+    let dingPlayed = false
+    const duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 250 : 1450
+    const animate = (now) => {
+      if (start === undefined) start = now
+      const progress = Math.min(1, (now - start) / duration)
+      const eased = 1 - ((1 - progress) ** 3)
+      setRevealProgress(eased)
+      if (progress < 1) {
+        frame = window.requestAnimationFrame(animate)
+      } else if (!dingPlayed) {
+        dingPlayed = true
+        playFloorDing(finalFloor < 0 ? 'down' : 'up')
+      }
+    }
+    frame = window.requestAnimationFrame(animate)
+    return () => window.cancelAnimationFrame(frame)
+  }, [finalFloor])
+
+  useEffect(() => {
+    let frame = 0
+    let start
     const duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 800 : REPLAY_MS
     const animate = (now) => {
       if (start === undefined) start = now
@@ -257,14 +356,34 @@ export default function ElevatorSummary({
 
   return (
     <div className="elevator-summary-backdrop">
-      <section className="elevator-summary" role="dialog" aria-modal="true" aria-labelledby="elevator-summary-title">
-        <div className="elevator-summary-kicker">{result.mode === 'quick' ? 'QUICK REPLAY · PREVIOUS MARKET DAY' : 'THE CLOSING BELL · 4:00 PM ET'}</div>
-        <h2 id="elevator-summary-title">{playerName}’s market <span>ride.</span></h2>
-        <div className="elevator-summary-chart">
-          <div className="summary-chart-toolbar">
-            <strong>MARKET RACE</strong>
-            <button type="button" onClick={replayRace}>↻ Replay</button>
+      <section className={`elevator-summary${landed ? ' is-landed' : ''}`} role="dialog" aria-modal="true" aria-labelledby="elevator-summary-title">
+        <div className="summary-top-line">
+          <div className="summary-hero">
+            <div className="elevator-summary-kicker">{result.mode === 'quick' ? 'QUICK REPLAY · PREVIOUS MARKET DAY' : 'THE CLOSING BELL · 4:00 PM ET'}</div>
+            <h2 id="elevator-summary-title">{playerName}’s market <span>ride.</span></h2>
+            <div className={`summary-net-pnl ${profit > 0 ? 'is-positive' : profit < 0 ? 'is-negative' : 'is-neutral'}${landed ? ' is-landed' : ''}`} aria-label={`Net ${profit > 0 ? 'gain' : profit < 0 ? 'loss' : 'result'} ${money(Math.abs(profit))}`}>
+              <span>{profit > 0 ? 'NET GAIN' : profit < 0 ? 'NET LOSS' : 'NET RESULT'}</span>
+              <strong>{profit > 0 ? '+' : profit < 0 ? '-' : ''}{money(Math.abs(animatedProfit))}</strong>
+            </div>
+            <div className="summary-net-meta">
+              <div><span>CHANGE</span><strong className={profit > 0 ? 'gain' : profit < 0 ? 'loss' : 'neutral'}>{finalPercent >= 0 ? '+' : ''}{finalPercent.toFixed(2)}%</strong></div>
+              <div><span>FINAL FLOOR</span><strong>{floorLabel(finalFloor)}</strong></div>
+              <div><span>PORTFOLIO</span><strong>{money(finalValue)}</strong></div>
+            </div>
           </div>
+          <TowerLandingReveal
+            finalFloor={finalFloor}
+            animatedFloor={animatedFloor}
+            finalValue={finalValue}
+            animatedValue={animatedValue}
+            playerName={playerName}
+            otherPlayers={raceRacers}
+            landed={landed}
+            profitSign={Math.sign(profit)}
+          />
+        </div>
+        <div className="elevator-summary-chart">
+          <div className="summary-chart-toolbar"><strong>MARKET RACE · YOU VS. EQUAL SPLIT{raceRacers.length ? ' + GROUP' : ''}</strong></div>
           <svg viewBox={`0 0 ${CHART.width} ${CHART.height}`} role="img" aria-label="Animated portfolio race from 9:30 AM to 4:00 PM">
             <defs>
               <clipPath id={clipId}>
@@ -310,10 +429,11 @@ export default function ElevatorSummary({
             <text x={CHART.left} y="236" className="elevator-summary-axis">9:30 AM</text>
             <text x={CHART.right} y="236" textAnchor="end" className="elevator-summary-axis">4:00 PM</text>
           </svg>
+          <button type="button" className="summary-chart-replay" onClick={replayRace}>↻ Replay</button>
         </div>
         <div className="elevator-summary-stats">
           <div><span>FINAL FLOOR</span><strong>{floorLabel(finalFloor)}</strong></div>
-          <div><span>TOTAL P&amp;L</span><strong className={profit >= 0 ? 'gain' : 'loss'}>{profit >= 0 ? '+' : '−'}{money(Math.abs(profit))}<small> ({result.returnPercent >= 0 ? '+' : ''}{result.returnPercent.toFixed(2)}%)</small></strong></div>
+          <div><span>ENDING VALUE</span><strong>{money(finalValue)}</strong></div>
           <div><span>PEAK FLOOR</span><strong>{floorLabel(peakFloor)}</strong></div>
         </div>
         <div className="elevator-summary-stocks" aria-label="Today's three stocks">

@@ -2,7 +2,7 @@ function money(value) {
   return `$${value.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`
 }
 
-export default function Header({ dateLabel, puzzleNumber, portfolioValue, returnPercent, floorLabel, clock, timeLeft = '', timeLeftProgress = 0, timeLeftTone = '', onSettings, onHelp, onToggleSound, soundMuted = false, landing = false, playerName, signedIn = false, onSignOut, onHome }) {
+export default function Header({ dateLabel, puzzleNumber, portfolioValue, returnPercent, floorLabel, clock, timeLeft = '', timeLeftProgress = 0, timeLeftTone = '', dataSource = 'SIMULATED', onSettings, onHelp, onToggleSound, soundMuted = false, landing = false, playerName, signedIn = false, onSignOut, onHome }) {
   if (landing) {
     return (
       <header className="wally-landing-corner">
@@ -20,7 +20,7 @@ export default function Header({ dateLabel, puzzleNumber, portfolioValue, return
       </a>
       <div className="wally-day">DAY #{puzzleNumber}<i />{dateLabel}</div>
       <div className="wally-hud-value">
-        <span>PORTFOLIO</span>
+        <span className="wally-hud-label">PORTFOLIO <b className={`market-source-badge${dataSource === 'SIMULATED' ? '' : ' is-real'}`}>{dataSource}</b></span>
         <strong>{money(portfolioValue)} <small className={returnPercent >= 0 ? 'gain' : 'loss'}>{returnPercent >= 0 ? '+' : ''}{returnPercent.toFixed(1)}%</small></strong>
       </div>
       <div className="wally-floor-badge">{floorLabel}</div>

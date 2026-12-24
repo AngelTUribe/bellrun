@@ -15,6 +15,7 @@ import {
   generateMarketDay,
   getCachedMarketDay,
   getDailyTickers,
+  LIVE_MARKET_REFRESH_MS,
   loadLiveMarketDay,
   loadMarketDay,
   marketTime,
@@ -88,12 +89,15 @@ function marketSnapshotKey(tradeDate, symbols) {
   return `wally-session-market-${tradeDate}-${[...symbols].sort().join('-')}`
 }
 
-function marketDayForDate(dateKey) {
-  if (!MARKET_DAY_CACHE.has(dateKey)) {
+function marketDayForDate(dateKey, apiKey, kind = 'historical') {
+  const source = apiKey ? 'Twelve Data' : 'simulation'
+  const cacheId = `${dateKey}-${source}-${kind}`
+  if (!MARKET_DAY_CACHE.has(cacheId)) {
     const tickers = getDailyTickers(dateKey, 3)
-    MARKET_DAY_CACHE.set(dateKey, getCachedMarketDay(dateKey, tickers) || generateMarketDay(dateKey, tickers))
+    const maxAgeMs = source === 'Twelve Data' && kind === 'live' ? LIVE_MARKET_REFRESH_MS : undefined
+    MARKET_DAY_CACHE.set(cacheId, getCachedMarketDay(dateKey, tickers, { source, kind, maxAgeMs }) || generateMarketDay(dateKey, tickers))
   }
-  return MARKET_DAY_CACHE.get(dateKey)
+  return MARKET_DAY_CACHE.get(cacheId)
 }
 
 function portfolioValue(cash, holdings, market, minute) {
@@ -278,12 +282,12 @@ function NewsTicker({ session }) {
 function App() {
   const [now, setNow] = useState(() => Date.now())
   const today = new Date(now)
-  const apiKey = import.meta.env.VITE_TWELVE_DATA_KEY || ''
+  const apiKey = import.meta.env.VITE_STOCK_API_KEY?.trim() || ''
   const dateKey = easternDateKey(today)
   const quickTradeDate = previousTradingDate(dateKey)
   const puzzleNumber = dailyNumber(dateKey)
-  const fallbackMarket = marketDayForDate(dateKey)
-  const fallbackQuickMarket = marketDayForDate(quickTradeDate)
+  const fallbackMarket = marketDayForDate(dateKey, apiKey, 'live')
+  const fallbackQuickMarket = marketDayForDate(quickTradeDate, apiKey)
   const initialMode = readStorage(MODE_STORAGE, 'quick') === 'live' ? 'live' : 'quick'
   const [mode, setMode] = useState(initialMode)
   const initialDate = initialMode === 'quick' ? quickTradeDate : dateKey
@@ -326,6 +330,8 @@ function App() {
   const hasSession = Boolean(session)
   const selectedLiveMarket = market.dateKey === dateKey ? market : fallbackMarket
   const selectedQuickMarket = quickMarket.dateKey === quickTradeDate ? quickMarket : fallbackQuickMarket
+  const selectedMarket = mode === 'quick' ? selectedQuickMarket : selectedLiveMarket
+  const selectedMarketPending = Boolean(apiKey && apiStatus === 'loading' && selectedMarket.source !== 'Twelve Data')
   const sessionMode = session?.mode
   const sessionStartedAt = session?.startedAt
   const sessionDuration = session?.durationMs
@@ -425,7 +431,7 @@ function App() {
     if (!apiKey) return undefined
     let active = true
     Promise.allSettled([
-      loadLiveMarketDay(dateKey, apiKey, getDailyTickers(dateKey, 3)),
+      loadLiveMarketDay(dateKey, apiKey, getDailyTickers(dateKey, 3), { force: apiReload > 0 }),
       loadMarketDay(quickTradeDate, apiKey, getDailyTickers(quickTradeDate, 3)),
     ]).then(([liveResult, quickResult]) => {
       if (!active) return
@@ -444,6 +450,25 @@ function App() {
     })
     return () => { active = false }
   }, [apiKey, apiReload, dateKey, quickTradeDate])
+
+  useEffect(() => {
+    if (!apiKey || hasSession) return undefined
+    let active = true
+    const refresh = () => {
+      loadLiveMarketDay(dateKey, apiKey, getDailyTickers(dateKey, 3)).then((freshMarket) => {
+        if (active) setMarket(freshMarket)
+      }).catch((error) => {
+        if (!active) return
+        console.error('Unable to refresh live market prices while on the skyline.', error)
+        setApiError(`${error.message} The last available prices remain in use.`)
+      })
+    }
+    const timer = window.setInterval(refresh, LIVE_MARKET_REFRESH_MS)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [apiKey, dateKey, hasSession])
 
   useEffect(() => {
     if (market.dateKey === dateKey && market.source === 'simulation') {
@@ -476,7 +501,7 @@ function App() {
       })
     }
     refresh()
-    const timer = window.setInterval(refresh, 60000)
+    const timer = window.setInterval(refresh, LIVE_MARKET_REFRESH_MS)
     return () => {
       active = false
       window.clearInterval(timer)
@@ -704,7 +729,7 @@ function App() {
   }
 
   function beginTrading() {
-    if (isEntering || session) return
+    if (isEntering || session || selectedMarketPending) return
     if (!displayName.trim()) {
       setNameRequired(true)
       document.getElementById('guest-display-name')?.focus()
@@ -959,6 +984,10 @@ function App() {
   const returnPercent = ((portfolio / STARTING_BALANCE) - 1) * 100
   const floor = Math.round((portfolio - STARTING_BALANCE) / 10)
   const playerName = session?.player?.name || displayName.trim() || 'GUEST'
+  const displayedMarket = session?.market || selectedMarket
+  const dataSource = displayedMarket.source === 'Twelve Data'
+    ? session?.mode === 'live' && !session.finished && marketState.isOpen ? 'LIVE DATA' : 'REAL DATA'
+    : 'SIMULATED'
   const currentPlayer = useMemo(
     () => sessionPlayer && sessionHistory ? makePlayerRecord(sessionPlayer, sessionHistory) : null,
     [sessionPlayer, sessionHistory],
@@ -1033,6 +1062,7 @@ function App() {
         signedIn={Boolean(authUser)}
         onSignOut={handleSignOut}
         onHome={session ? handleReturnHome : undefined}
+        dataSource={dataSource}
         timeLeft={timeLeft}
         timeLeftProgress={timeLeftProgress}
         timeLeftTone={timeLeftTone}
@@ -1109,9 +1139,9 @@ function App() {
               </button>
             </div>
             <p className="landing-context" aria-live="polite">
-              {mode === 'quick'
-                ? `DAY #${puzzleNumber} · QUICK REPLAY · ${selectedQuickMarket.source === 'simulation' ? 'SIMULATED PRICES' : 'HISTORICAL PRICES'}`
-                : `DAY #${puzzleNumber} · ${marketState.isOpen ? `MARKET OPEN · ${apiKey ? 'LIVE QUOTES' : 'SIMULATED PRICES'}` : 'MARKET CLOSED · NEXT OPEN 9:30 AM ET'}`}
+                {mode === 'quick'
+                  ? `DAY #${puzzleNumber} · QUICK REPLAY · ${selectedQuickMarket.source === 'Twelve Data' ? 'REAL HISTORICAL PRICES' : 'SIMULATED PRICES'}`
+                  : `DAY #${puzzleNumber} · ${marketState.isOpen ? `MARKET OPEN · ${selectedLiveMarket.source === 'Twelve Data' ? 'LIVE DATA' : 'SIMULATED PRICES'}` : `MARKET CLOSED · ${selectedLiveMarket.source === 'Twelve Data' ? 'REAL MARKET DATA' : 'SIMULATED PRICES'} · NEXT OPEN 9:30 AM ET`}`}
             </p>
             {!displayName.trim() && (
               <label className={`guest-name-field${nameRequired ? ' needs-name' : ''}`} htmlFor="guest-display-name">
@@ -1127,8 +1157,8 @@ function App() {
               </label>
             )}
             {nameRequired && <p className="name-required-note" role="alert">Add a display name to enter the market.</p>}
-            <button className="landing-start" onClick={beginTrading} disabled={isEntering}>
-              ▲ {mode === 'live' && activeGroup ? 'ENTER ELEVATOR' : 'BEGIN TRADING'} ▲
+            <button className="landing-start" onClick={beginTrading} disabled={isEntering || selectedMarketPending}>
+              ▲ {selectedMarketPending ? 'LOADING REAL PRICES…' : mode === 'live' && activeGroup ? 'ENTER ELEVATOR' : 'BEGIN TRADING'} ▲
             </button>
             {hasGroupStandings && (
               <button className="landing-standings-button" type="button" onClick={() => setStandingsOpen(true)}>
@@ -1181,7 +1211,7 @@ function App() {
           onRetry={retryMarketData}
           apiStatus={apiStatus}
           apiError={apiError}
-          source={(mode === 'quick' ? selectedQuickMarket : selectedLiveMarket).source}
+          source={selectedMarket.source}
           hasLiveFeed={Boolean(apiKey)}
         />
       )}

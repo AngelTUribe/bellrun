@@ -139,9 +139,10 @@ export const TICKERS = DEFAULT_SYMBOLS.map((symbol) => COMPANY_BY_SYMBOL.get(sym
 export const SESSION_MINUTES = 390
 export const STARTING_BALANCE = 10000
 export const SESSION_DURATION_MS = 120000
+export const LIVE_MARKET_REFRESH_MS = 5 * 60 * 1000
 const CACHE_PREFIX = 'wally-market-'
 const LEGACY_CACHE_PREFIX = 'bellrun-market-'
-const CACHE_VERSION = 3
+const CACHE_VERSION = 5
 
 const NEWS = [
   { minute: 45, headline: 'New AI chip partnership lifts semiconductor shares', impacts: { NVDA: 0.005, AMD: 0.0015 }, sectorImpacts: { chips: 0.0012 } },
@@ -215,9 +216,9 @@ function buildStock(ticker, prices, volumes) {
   return { ...ticker, prices, volumes, vwap }
 }
 
-function cacheKey(dateKey, tickers) {
+function cacheKey(dateKey, tickers, kind = 'market') {
   const selection = tickers.map((ticker) => ticker.symbol).sort().join('-')
-  return `${CACHE_PREFIX}${dateKey}-${selection}`
+  return `${CACHE_PREFIX}${dateKey}-${selection}-${kind}`
 }
 
 export function getCompaniesForSymbols(symbols) {
@@ -266,9 +267,10 @@ export function generateMarketDay(dateKey, tickers = TICKERS) {
   }
 }
 
-function readCache(dateKey, tickers) {
+function readCache(dateKey, tickers, { source, maxAgeMs, kind = 'market' } = {}) {
   try {
-    const key = cacheKey(dateKey, tickers)
+    const cacheKind = source === 'Twelve Data' ? kind : 'market'
+    const key = cacheKey(dateKey, tickers, cacheKind)
     let raw = window.localStorage.getItem(key)
     let legacyKey = null
     if (!raw) {
@@ -280,6 +282,8 @@ function readCache(dateKey, tickers) {
     const symbols = cached.data.tickers.map((ticker) => ticker.symbol).sort()
     const expected = tickers.map((ticker) => ticker.symbol).sort()
     if (cached.version !== CACHE_VERSION || symbols.length !== expected.length || symbols.some((symbol, index) => symbol !== expected[index])) return null
+    if (source && cached.data.source !== source) return null
+    if (maxAgeMs !== undefined && (!Number.isFinite(Number(cached.cachedAt)) || Date.now() - Number(cached.cachedAt) > maxAgeMs)) return null
     if (!tickers.every((ticker) => cached.data.stocks[ticker.symbol]?.prices.length === SESSION_MINUTES)) return null
     if (legacyKey) {
       writeCache(dateKey, tickers, cached.data)
@@ -292,9 +296,10 @@ function readCache(dateKey, tickers) {
   }
 }
 
-function writeCache(dateKey, tickers, data) {
+function writeCache(dateKey, tickers, data, kind = 'market') {
   try {
-    window.localStorage.setItem(cacheKey(dateKey, tickers), JSON.stringify({ version: CACHE_VERSION, data }))
+    const cacheKind = data.source === 'Twelve Data' ? kind : 'market'
+    window.localStorage.setItem(cacheKey(dateKey, tickers, cacheKind), JSON.stringify({ version: CACHE_VERSION, cachedAt: Date.now(), data }))
   } catch (error) {
     console.error('Unable to cache Wally market data.', error)
   }
@@ -304,34 +309,82 @@ export function cacheMarketDay(dateKey, tickers, data) {
   writeCache(dateKey, tickers, data)
 }
 
-async function fetchTicker(ticker, apiKey) {
-  const params = new URLSearchParams({
+function normalizeTickerCandles(values, dateKey, ticker, allowPartial) {
+  const candles = (Array.isArray(values) ? values : [])
+    .filter((candle) => String(candle.datetime).startsWith(dateKey))
+    .map((candle) => {
+      const datetime = String(candle.datetime).replace('T', ' ')
+      const [hour, minute] = datetime.slice(11, 16).split(':').map(Number)
+      const minuteOfDay = hour * 60 + minute
+      if (!Number.isFinite(minuteOfDay) || minuteOfDay < 570 || minuteOfDay >= 960) return null
+      const price = Number(candle.close)
+      if (!Number.isFinite(price) || price <= 0) {
+        throw new Error(`Twelve Data returned invalid prices for ${ticker.symbol}.`)
+      }
+      return {
+        minute: minuteOfDay,
+        price,
+        volume: Math.max(1, Number(candle.volume) || 1),
+      }
+    })
+    .filter(Boolean)
+    .sort((left, right) => left.minute - right.minute)
+
+  if (!candles.length) throw new Error(`Twelve Data has no ${dateKey} candles for ${ticker.symbol}.`)
+  if (!allowPartial && candles.length < SESSION_MINUTES) {
+    throw new Error(`Twelve Data returned fewer than ${SESSION_MINUTES} candles for ${ticker.symbol}.`)
+  }
+
+  const prices = []
+  const volumes = []
+  let candleIndex = 0
+  let lastPrice = candles[0].price
+  let lastVolume = candles[0].volume
+  for (let index = 0; index < SESSION_MINUTES; index += 1) {
+    const minuteOfDay = 570 + index
+    while (candleIndex < candles.length && candles[candleIndex].minute <= minuteOfDay) {
+      lastPrice = candles[candleIndex].price
+      lastVolume = candles[candleIndex].volume
+      candleIndex += 1
+    }
+    prices.push(lastPrice)
+    volumes.push(lastVolume)
+  }
+  return { prices, volumes }
+}
+
+function makeIntradayParams(ticker, dateKey, apiKey) {
+  return new URLSearchParams({
     symbol: ticker.symbol,
     interval: '1min',
     outputsize: String(SESSION_MINUTES),
+    order: 'ASC',
+    timezone: 'America/New_York',
+    start_date: `${dateKey} 09:30:00`,
+    end_date: `${dateKey} 16:00:00`,
     apikey: apiKey,
   })
+}
+
+async function fetchTicker(ticker, dateKey, apiKey) {
+  const params = makeIntradayParams(ticker, dateKey, apiKey)
   const response = await fetch(`https://api.twelvedata.com/time_series?${params}`)
   if (!response.ok) throw new Error(`Twelve Data request failed for ${ticker.symbol} (${response.status}).`)
   const result = await response.json()
   if (result.status === 'error') throw new Error(`Twelve Data: ${result.message || 'Market data request failed.'}`)
-  if (!Array.isArray(result.values) || result.values.length < SESSION_MINUTES) {
-    throw new Error(`Twelve Data returned fewer than ${SESSION_MINUTES} candles for ${ticker.symbol}.`)
-  }
-
-  const candles = result.values.slice(0, SESSION_MINUTES).reverse()
-  const prices = candles.map((candle) => Number(candle.close))
-  const volumes = candles.map((candle) => Math.max(1, Number(candle.volume) || 1))
-  if (prices.some((price) => !Number.isFinite(price) || price <= 0)) throw new Error(`Twelve Data returned invalid prices for ${ticker.symbol}.`)
-  return { prices, volumes }
+  return normalizeTickerCandles(result.values, dateKey, ticker, false)
 }
 
 export async function loadMarketDay(dateKey, apiKey, tickers = TICKERS) {
-  const cached = readCache(dateKey, tickers)
+  const cached = readCache(dateKey, tickers, { source: apiKey ? 'Twelve Data' : 'simulation', kind: 'historical' })
   if (cached) return cached
-  if (!apiKey) return generateMarketDay(dateKey, tickers)
+  if (!apiKey) {
+    const simulated = generateMarketDay(dateKey, tickers)
+    writeCache(dateKey, tickers, simulated)
+    return simulated
+  }
 
-  const records = await Promise.all(tickers.map((ticker) => fetchTicker(ticker, apiKey)))
+  const records = await Promise.all(tickers.map((ticker) => fetchTicker(ticker, dateKey, apiKey)))
   const stocks = Object.fromEntries(tickers.map((ticker, index) => {
     const { prices, volumes } = records[index]
     return [ticker.symbol, buildStock(ticker, prices, volumes)]
@@ -344,41 +397,31 @@ export async function loadMarketDay(dateKey, apiKey, tickers = TICKERS) {
     premarket: PREMARKET_HEADLINES,
     stocks,
   }
-  writeCache(dateKey, tickers, data)
+  writeCache(dateKey, tickers, data, 'historical')
   return data
 }
 
 async function fetchLiveTicker(ticker, dateKey, apiKey) {
-  const params = new URLSearchParams({
-    symbol: ticker.symbol,
-    interval: '1min',
-    outputsize: '5000',
-    timezone: 'America/New_York',
-    apikey: apiKey,
-  })
+  const params = makeIntradayParams(ticker, dateKey, apiKey)
   const response = await fetch(`https://api.twelvedata.com/time_series?${params}`)
   if (!response.ok) throw new Error(`Twelve Data request failed for ${ticker.symbol} (${response.status}).`)
   const result = await response.json()
   if (result.status === 'error') throw new Error(`Twelve Data: ${result.message || 'Market data request failed.'}`)
-  const today = Array.isArray(result.values)
-    ? result.values.filter((candle) => String(candle.datetime).startsWith(dateKey)).slice(0, SESSION_MINUTES).reverse()
-    : []
-  if (!today.length) throw new Error(`Twelve Data has no ${dateKey} candles for ${ticker.symbol} yet.`)
-
-  const prices = today.map((candle) => Number(candle.close))
-  const volumes = today.map((candle) => Math.max(1, Number(candle.volume) || 1))
-  if (prices.some((price) => !Number.isFinite(price) || price <= 0)) throw new Error(`Twelve Data returned invalid prices for ${ticker.symbol}.`)
-  while (prices.length < SESSION_MINUTES) {
-    prices.push(prices[prices.length - 1])
-    volumes.push(volumes[volumes.length - 1])
-  }
-  return { prices, volumes }
+  return normalizeTickerCandles(result.values, dateKey, ticker, true)
 }
 
-export async function loadLiveMarketDay(dateKey, apiKey, tickers = TICKERS) {
-  if (!apiKey) return generateMarketDay(dateKey, tickers)
+export async function loadLiveMarketDay(dateKey, apiKey, tickers = TICKERS, { force = false } = {}) {
+  if (!apiKey) {
+    const cached = readCache(dateKey, tickers, { source: 'simulation' })
+    if (cached) return cached
+    const simulated = generateMarketDay(dateKey, tickers)
+    writeCache(dateKey, tickers, simulated)
+    return simulated
+  }
+  const cached = force ? null : readCache(dateKey, tickers, { source: 'Twelve Data', kind: 'live', maxAgeMs: LIVE_MARKET_REFRESH_MS })
+  if (cached) return cached
   const records = await Promise.all(tickers.map((ticker) => fetchLiveTicker(ticker, dateKey, apiKey)))
-  return {
+  const data = {
     dateKey,
     source: 'Twelve Data',
     tickers,
@@ -389,10 +432,12 @@ export async function loadLiveMarketDay(dateKey, apiKey, tickers = TICKERS) {
       buildStock(ticker, records[index].prices, records[index].volumes),
     ])),
   }
+  writeCache(dateKey, tickers, data, 'live')
+  return data
 }
 
-export function getCachedMarketDay(dateKey, tickers = TICKERS) {
-  return readCache(dateKey, tickers)
+export function getCachedMarketDay(dateKey, tickers = TICKERS, options) {
+  return readCache(dateKey, tickers, options)
 }
 
 export function createPracticeMarketDay(seed, tickers = TICKERS) {

@@ -12,6 +12,7 @@ export default function QuickTradeBar({
   locked,
   onAllocate,
   onSell,
+  onFocusStock,
   mobileLayout = false,
 }) {
   const holdingValue = (holding?.shares || 0) * price
@@ -135,7 +136,11 @@ export default function QuickTradeBar({
           step="100"
           value={Math.round(allocation)}
           disabled={locked || maximum < 1}
-          onChange={(event) => setDraft({ symbol: stock.symbol, value: Number(event.target.value) })}
+          onChange={(event) => {
+            const value = Number(event.target.value)
+            if (value > 0) onFocusStock?.(stock.symbol)
+            setDraft({ symbol: stock.symbol, value })
+          }}
         />
         <button
           type="button"

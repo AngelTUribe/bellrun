@@ -26,14 +26,14 @@ export default function ElevatorWorld({
   player,
   session,
   selectedTicker,
-  chartOpen,
   onSelectStock,
-  onCloseChart,
   onAllocate,
   onSell,
   onEvenSplit,
   onLockTrades,
   onSelectChartTicker,
+  chartView,
+  onSelectChartView,
   onReturnToSkyline,
   dailyNumber,
   groupName = '',
@@ -50,7 +50,16 @@ export default function ElevatorWorld({
   const [direction, setDirection] = useState(0)
   const [rumbling, setRumbling] = useState(false)
   const [summaryVisible, setSummaryVisible] = useState(false)
+  const [desktop, setDesktop] = useState(() => window.matchMedia('(min-width: 900px)').matches)
   const arriving = Boolean(session?.finished && session.result)
+
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 900px)')
+    const update = () => setDesktop(media.matches)
+    update()
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
 
   useEffect(() => {
     inputRef.current = { portfolioValue, player }
@@ -183,14 +192,16 @@ export default function ElevatorWorld({
                 />
               </div>
             </section>
-            {chartOpen && ticker && (
-              <aside className="elevator-chart-drawer" aria-label={`${selectedTicker} chart and trading controls`}>
-                <button type="button" className="elevator-chart-close" onClick={onCloseChart} aria-label="Close price chart">×</button>
+            {desktop && ticker && (
+              <aside
+                className="elevator-chart-drawer"
+                aria-label={`${chartView === 'average' ? '3-stock average' : chartView === 'portfolio' ? 'portfolio' : selectedTicker} chart and trading controls`}
+              >
                 <PortfolioChart
                   session={session}
-                  selectedTicker={selectedTicker}
                   onSelectTicker={onSelectChartTicker}
-                  initialTab={selectedTicker}
+                  onSelectView={onSelectChartView}
+                  activeTab={chartView}
                 />
                 <QuickTradeBar
                   stock={ticker}
@@ -200,6 +211,7 @@ export default function ElevatorWorld({
                   locked={session.tradingLocked || session.finished}
                   onAllocate={onAllocate}
                   onSell={onSell}
+                  onFocusStock={onSelectChartView}
                 />
               </aside>
             )}

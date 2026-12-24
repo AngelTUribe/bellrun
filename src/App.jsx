@@ -302,7 +302,7 @@ function App() {
   const [soundMuted, setSoundMuted] = useState(() => readStorage(SOUND_MUTED_STORAGE, false))
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [howOpen, setHowOpen] = useState(false)
-  const [chartOpen, setChartOpen] = useState(false)
+  const [chartOpen, setChartOpen] = useState(true)
   const [displayName, setDisplayName] = useState(initialDisplayName)
   const [nameEditing, setNameEditing] = useState(false)
   const [authUser, setAuthUser] = useState(null)
@@ -321,6 +321,10 @@ function App() {
   const [nameRequired, setNameRequired] = useState(false)
   const [session, setSession] = useState(() => restoreSession(initialMode, initialDate, initialMarket, initialPlayer))
   const [selectedTicker, setSelectedTicker] = useState(initialMarket.tickers[0].symbol)
+  const [chartView, setChartView] = useState(() => {
+    if (!session) return 'average'
+    return session.market.tickers.find(({ symbol }) => session.holdings?.[symbol]?.shares > 0)?.symbol || 'average'
+  })
   const sessionRef = useRef(session)
   const entryTimeoutRef = useRef(null)
   const groupCodeCopyTimeoutRef = useRef(null)
@@ -700,6 +704,8 @@ function App() {
       if (!ticker) return
       event.preventDefault()
       setSelectedTicker(ticker.symbol)
+      setChartView(ticker.symbol)
+      setChartOpen(true)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -722,6 +728,7 @@ function App() {
     sessionRef.current = null
     setSession(null)
     setChartOpen(false)
+    setChartView('average')
     setSelectedTicker((mode === 'quick' ? selectedQuickMarket : selectedLiveMarket).tickers[0].symbol)
     setIsEntering(false)
     setHandoffActive(false)
@@ -755,7 +762,8 @@ function App() {
     const symbols = selectedMarket.tickers.map(({ symbol }) => symbol)
     writeStorage(marketSnapshotKey(tradeDate, symbols), selectedMarket)
     setSelectedTicker(selectedMarket.tickers[0].symbol)
-    setChartOpen(false)
+    setChartView('average')
+    setChartOpen(true)
     setSession(nextSession)
   }
 
@@ -834,6 +842,17 @@ function App() {
   }
 
   function allocateStock(symbol, targetValue) {
+    const current = sessionRef.current
+    if (current && !current.finished && !current.tradingLocked) {
+      if (targetValue > 0) {
+        setSelectedTicker(symbol)
+        setChartView(symbol)
+      } else if (current.holdings[symbol]?.shares) {
+        selectRemainingPositionOrAverage(current, symbol)
+      }
+      setChartOpen(true)
+    }
+
     setSession((current) => {
       if (!current || current.finished || current.tradingLocked) return current
       const price = current.market.stocks[symbol]?.prices[current.minute]
@@ -873,6 +892,8 @@ function App() {
   }
 
   function evenSplit() {
+    setChartView('portfolio')
+    setChartOpen(true)
     setSession((current) => {
       if (!current || current.finished || current.tradingLocked) return current
       const tickers = current.market.tickers
@@ -932,6 +953,11 @@ function App() {
   }
 
   function sellStock(symbol, fraction) {
+    const current = sessionRef.current
+    if (fraction >= 1 && current?.holdings[symbol]?.shares && !current.finished && !current.tradingLocked) {
+      selectRemainingPositionOrAverage(current, symbol)
+    }
+
     setSession((current) => {
       if (!current || current.finished || current.tradingLocked) return current
       const price = current.market.stocks[symbol]?.prices[current.minute]
@@ -964,17 +990,28 @@ function App() {
     setSession((current) => !current || current.finished || current.tradingLocked ? current : { ...current, tradingLocked: true })
   }
 
-  function toggleStockChart(symbol) {
-    if (window.matchMedia('(max-width: 899px)').matches) {
-      setSelectedTicker(symbol)
-      setChartOpen(false)
-      return
-    }
-    if (selectedTicker === symbol && chartOpen) {
-      setChartOpen(false)
-      return
-    }
+  function selectStockChart(symbol) {
     setSelectedTicker(symbol)
+    setChartView(symbol)
+    setChartOpen(true)
+  }
+
+  function selectRemainingPositionOrAverage(current, soldSymbol) {
+    const remaining = current.market.tickers.find(({ symbol }) => (
+      symbol !== soldSymbol && current.holdings[symbol]?.shares > 0
+    ))
+    if (remaining) {
+      setSelectedTicker(remaining.symbol)
+      setChartView(remaining.symbol)
+    } else {
+      setChartView('average')
+    }
+    setChartOpen(true)
+  }
+
+  function selectChartView(view) {
+    setChartView(view)
+    if (session?.market.stocks[view]) setSelectedTicker(view)
     setChartOpen(true)
   }
 
@@ -1030,14 +1067,14 @@ function App() {
           session={session}
           mode={session.mode}
           selectedTicker={selectedTicker}
-          chartOpen={chartOpen}
-          onSelectStock={toggleStockChart}
-          onCloseChart={() => setChartOpen(false)}
+          onSelectStock={selectStockChart}
           onAllocate={allocateStock}
           onSell={sellStock}
           onEvenSplit={evenSplit}
           onLockTrades={lockTrades}
           onSelectChartTicker={setSelectedTicker}
+          chartView={chartView}
+          onSelectChartView={selectChartView}
           dailyNumber={puzzleNumber}
           groupName={authUser ? activeGroup?.name || '' : ''}
           groupRows={standingRows}

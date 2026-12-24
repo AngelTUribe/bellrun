@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import StockChart from './StockChart.jsx'
-import { SESSION_MINUTES, STARTING_BALANCE, marketTime } from '../utils/marketData.js'
+import { benchmarkValue, SESSION_MINUTES, STARTING_BALANCE, marketTime } from '../utils/marketData.js'
 
 const PLOT = { left: 74, right: 870, top: 28, bottom: 268 }
 
@@ -93,16 +93,31 @@ function PortfolioValueChart({ session }) {
 
 export default function PortfolioChart({
   session,
-  selectedTicker,
   onSelectTicker,
-  initialTab = 'portfolio',
+  onSelectView,
+  initialTab = 'average',
   activeTab: controlledTab,
   hideTabs = false,
 }) {
   const [activeTab, setActiveTab] = useState(initialTab)
-  const visibleTab = controlledTab ?? (activeTab !== 'portfolio' && activeTab !== selectedTicker ? selectedTicker : activeTab)
+  const visibleTab = controlledTab ?? activeTab
   const market = session.market
   const selectedStock = market.stocks[visibleTab]
+  const averageChanges = visibleTab === 'average'
+    ? Array.from({ length: session.minute + 1 }, (_, minute) => (
+      (benchmarkValue(market, minute) / STARTING_BALANCE - 1) * 100
+    ))
+    : []
+  const averageStock = {
+    symbol: 'MARKET AVG',
+    prices: averageChanges.map((change) => 100 + change),
+  }
+
+  function selectView(view) {
+    setActiveTab(view)
+    onSelectView?.(view)
+    if (market.stocks[view]) onSelectTicker?.(view)
+  }
 
   return (
     <div className="portfolio-chart-shell">
@@ -111,9 +126,18 @@ export default function PortfolioChart({
           <button
             type="button"
             role="tab"
+            aria-selected={visibleTab === 'average'}
+            className={visibleTab === 'average' ? 'active' : ''}
+            onClick={() => selectView('average')}
+          >
+            AVG
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={visibleTab === 'portfolio'}
             className={visibleTab === 'portfolio' ? 'active' : ''}
-            onClick={() => setActiveTab('portfolio')}
+            onClick={() => selectView('portfolio')}
           >
             PORTFOLIO
           </button>
@@ -124,19 +148,24 @@ export default function PortfolioChart({
               role="tab"
               aria-selected={visibleTab === ticker.symbol}
               className={visibleTab === ticker.symbol ? 'active' : ''}
-              onClick={() => {
-                setActiveTab(ticker.symbol)
-                onSelectTicker(ticker.symbol)
-              }}
+              onClick={() => selectView(ticker.symbol)}
             >
               {ticker.symbol}
             </button>
           ))}
         </div>
       )}
-      {visibleTab === 'portfolio'
-        ? <PortfolioValueChart session={session} />
-        : <StockChart
+      {visibleTab === 'average'
+        ? <StockChart
+          stock={averageStock}
+          minute={session.minute}
+          title="3-STOCK AVERAGE"
+          changePercents={averageChanges}
+          hidePrice
+        />
+        : visibleTab === 'portfolio'
+          ? <PortfolioValueChart session={session} />
+          : <StockChart
           stock={selectedStock}
           minute={session.minute}
         />}

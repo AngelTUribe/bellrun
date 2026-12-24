@@ -5,11 +5,11 @@ function money(value) {
   return `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
 
-export default function StockChart({ stock, minute }) {
+export default function StockChart({ stock, minute, title = stock.symbol, changePercents, hidePrice = false }) {
   const [hoverMinute, setHoverMinute] = useState(null)
   const prices = stock.prices.slice(0, Math.max(1, minute + 1))
   const currentPrice = prices[prices.length - 1]
-  const change = ((currentPrice / stock.prices[0]) - 1) * 100
+  const change = changePercents?.[minute] ?? ((currentPrice / stock.prices[0]) - 1) * 100
   const low = Math.min(...prices)
   const high = Math.max(...prices)
   const padding = Math.max((high - low) * .16, high * .003)
@@ -23,6 +23,9 @@ export default function StockChart({ stock, minute }) {
   const color = change >= 0 ? '#34c77b' : '#e05252'
   const hoveredMinute = hoverMinute === null ? null : Math.min(minute, hoverMinute)
   const hoveredPrice = hoveredMinute === null ? 0 : stock.prices[hoveredMinute]
+  const hoveredChange = hoveredMinute === null
+    ? 0
+    : changePercents?.[hoveredMinute] ?? ((hoveredPrice / stock.prices[0]) - 1) * 100
   const hoveredX = hoveredMinute === null ? 0 : x(hoveredMinute)
   const hoveredY = hoveredMinute === null ? 0 : y(hoveredPrice)
 
@@ -34,11 +37,11 @@ export default function StockChart({ stock, minute }) {
   }
 
   return (
-    <section className="chart-card" aria-label={`${stock.symbol} price chart`}>
+    <section className="chart-card" aria-label={`${title} price chart`}>
       <header className="chart-heading">
-        <span className="chart-ticker">{stock.symbol}</span>
+        <span className="chart-ticker">{title}</span>
         <div className="chart-current">
-          <strong>{money(currentPrice)}</strong>
+          {!hidePrice && <strong>{money(currentPrice)}</strong>}
           <span className={change >= 0 ? 'gain' : 'loss'}>{change >= 0 ? '+' : ''}{change.toFixed(1)}%</span>
         </div>
       </header>
@@ -47,7 +50,7 @@ export default function StockChart({ stock, minute }) {
           className="price-chart"
           viewBox="0 0 800 258"
           role="img"
-          aria-label={`${stock.symbol} price through ${marketTime(minute)}`}
+          aria-label={`${title} performance through ${marketTime(minute)}`}
           onPointerMove={updateHover}
           onPointerLeave={() => setHoverMinute(null)}
         >
@@ -72,10 +75,10 @@ export default function StockChart({ stock, minute }) {
             style={{ left: `${Math.max(12, Math.min(88, (hoveredX / 800) * 100))}%` }}
           >
             <strong>{marketTime(hoveredMinute)}</strong>
-            <span>{money(hoveredPrice)}</span>
-            <b className={hoveredPrice >= stock.prices[0] ? 'gain' : 'loss'}>
-              {((hoveredPrice / stock.prices[0] - 1) * 100) >= 0 ? '+' : ''}
-              {((hoveredPrice / stock.prices[0] - 1) * 100).toFixed(1)}%
+            {!hidePrice && <span>{money(hoveredPrice)}</span>}
+            <b className={hoveredChange >= 0 ? 'gain' : 'loss'}>
+              {hoveredChange >= 0 ? '+' : ''}
+              {hoveredChange.toFixed(1)}%
             </b>
           </div>
         )}

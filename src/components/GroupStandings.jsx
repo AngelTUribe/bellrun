@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import SkylineTowerArtwork from './SkylineTowerArtwork.jsx'
 
 const FLOOR_STEP = 72
 const REPLAY_DURATION = 4800
@@ -191,8 +192,9 @@ export default function GroupStandings({ groups, activeGroupId, rows, userId, mo
   }, [players])
   const minFloor = Math.min(-8, ...players.map((row) => row.floor - 2))
   const maxFloor = Math.max(16, ...players.map((row) => row.floor + 2))
-  const totalHeight = Math.max(960, (maxFloor - minFloor) * FLOOR_STEP + 160)
-  const zeroY = maxFloor * FLOOR_STEP + 80
+  const towerExtent = Math.max(Math.abs(minFloor), Math.abs(maxFloor))
+  const totalHeight = Math.max(960, towerExtent * FLOOR_STEP * 2 + 160)
+  const zeroY = totalHeight / 2
   const aboveFloor = Math.ceil((zeroY - scrollState.top) / FLOOR_STEP)
   const belowFloor = Math.floor((zeroY - scrollState.top - scrollState.height) / FLOOR_STEP)
   const aboveCount = players.filter((row) => row.floor > aboveFloor).length
@@ -264,15 +266,7 @@ export default function GroupStandings({ groups, activeGroupId, rows, userId, mo
               })}
             >
               <div className="tower-scroll-content" style={{ height: totalHeight }}>
-                <div className="tower-facade" style={{ top: 0, height: totalHeight }}>
-                  <div className="tower-facade-roof">WALL STREET</div>
-                  {Array.from({ length: Math.ceil(totalHeight / 46) }, (_, index) => (
-                    <span className="tower-window-row" key={index}>
-                      <i /><i /><i /><i /><i />
-                    </span>
-                  ))}
-                  <div className="tower-facade-entrance">GROUND FLOOR</div>
-                </div>
+                <SkylineTowerArtwork className="tower-standings-artwork" />
                 {Array.from({ length: maxFloor - minFloor + 1 }, (_, index) => maxFloor - index)
                   .filter((floor) => floor % 2 === 0 || floor === 0)
                   .map((floor) => {

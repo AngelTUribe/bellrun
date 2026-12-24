@@ -107,7 +107,6 @@ export default function MobileTradingPanel({
       <div className="mobile-chart-zone">
         <PortfolioChart
           session={session}
-          selectedTicker={chartSelection}
           onSelectTicker={onSelectChartTicker}
           activeTab={chartSelection}
           hideTabs

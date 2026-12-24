@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useState } from 'react'
 import { dailyNumber as getDailyNumber, SESSION_MINUTES, STARTING_BALANCE } from '../utils/marketData.js'
 import { hasCompletedQuickRun } from '../utils/groupRace.js'
 import { playFloorDing } from '../utils/elevatorSound.js'
+import SkylineTowerArtwork from './SkylineTowerArtwork.jsx'
 
 const CHART = { width: 700, height: 250, left: 16, right: 684, top: 28, bottom: 202 }
 const RACE_COLORS = ['#5a9e91', '#d4a955', '#647b88', '#ad7855', '#718d62']
@@ -148,46 +149,40 @@ function TowerLandingReveal({ finalFloor, animatedFloor, finalValue, animatedVal
         <strong>YOUR FLOOR</strong>
         <span>{floorLabel(finalFloor)}</span>
       </div>
-      <svg className="summary-tower-art" viewBox="0 0 250 264" role="img" aria-label={`Climbing from floor zero to ${floorLabel(finalFloor)}`}>
-        <path d="M48 24 75 4l27 20" className="summary-tower-spire" />
-        <rect x="48" y="24" width="54" height="220" className="summary-tower-building" />
-        {Array.from({ length: 9 }, (_, index) => (
-          <g key={index} className="summary-tower-window-row">
-            <rect x="56" y={35 + index * 22} width="11" height="13" />
-            <rect x="82" y={35 + index * 22} width="11" height="13" />
+      <div className="summary-tower-scene" role="img" aria-label={`Climbing from floor zero to ${floorLabel(finalFloor)}`}>
+        <SkylineTowerArtwork className="summary-tower-artwork" />
+        <svg className="summary-tower-art" viewBox="0 0 250 264" preserveAspectRatio="none" aria-hidden="true">
+          {tickFloors.map((floor) => {
+            const y = floorY(floor)
+            return (
+              <g key={floor} className={floor === 0 ? 'summary-tower-tick is-zero' : 'summary-tower-tick'}>
+                <line x1="39" x2="110" y1={y} y2={y} />
+                <text x="34" y={y + 3} textAnchor="end">{floor === 0 ? '0' : floor > 0 ? `+${floor}` : `${floor}`}</text>
+              </g>
+            )
+          })}
+          <text x="75" y={zeroY - 4} textAnchor="middle" className="summary-tower-zero-label">FL 0 · $0</text>
+          {otherPlayers.slice(0, 5).map((player, index) => {
+            const y = floorY(player.floor)
+            const name = player.name.length > 8 ? `${player.name.slice(0, 7)}…` : player.name
+            return (
+              <g className="summary-other-marker" key={player.id}>
+                <title>{`${player.name}: ${money(player.finalValue)} · ${floorLabel(player.floor)}`}</title>
+                <line x1="102" x2="111" y1={y} y2={y} stroke={player.color} />
+                <circle cx="112" cy={y} r="3.5" fill={player.color} />
+                <text x="120" y={Math.max(11, Math.min(251, y + (index % 2 ? 11 : -4)))} fill={player.color}>{name}</text>
+              </g>
+            )
+          })}
+          <line x1="102" x2="111" y1={userY} y2={userY} className={`summary-user-marker-line${landed ? ` is-landed ${landingTone}` : ''}`} />
+          <circle cx="112" cy={userY} r="5" fill={userColor} className={`summary-user-marker-dot${landed ? ` is-landed ${landingTone}` : ''}`} />
+          <g className={`summary-user-marker-label${landed ? ` is-landed ${landingTone}` : ''}`} transform={`translate(119 ${userLabelY})`}>
+            <rect width="126" height="34" rx="2" />
+            <text x="5" y="12" className="summary-user-marker-name">{playerName.length > 15 ? `${playerName.slice(0, 14)}…` : playerName}</text>
+            <text x="5" y="27" className="summary-user-marker-value">{money(animatedValue)} · {floorLabel(Math.round(animatedFloor))}</text>
           </g>
-        ))}
-        {tickFloors.map((floor) => {
-          const y = floorY(floor)
-          return (
-            <g key={floor} className={floor === 0 ? 'summary-tower-tick is-zero' : 'summary-tower-tick'}>
-              <line x1="39" x2="110" y1={y} y2={y} />
-              <text x="34" y={y + 3} textAnchor="end">{floor === 0 ? '0' : floor > 0 ? `+${floor}` : `${floor}`}</text>
-            </g>
-          )
-        })}
-        <text x="75" y={zeroY - 4} textAnchor="middle" className="summary-tower-zero-label">FL 0 · $0</text>
-        <path d="M48 24 75 4l27 20" className="summary-tower-spire-cap" />
-        {otherPlayers.slice(0, 5).map((player, index) => {
-          const y = floorY(player.floor)
-          const name = player.name.length > 8 ? `${player.name.slice(0, 7)}…` : player.name
-          return (
-            <g className="summary-other-marker" key={player.id}>
-              <title>{`${player.name}: ${money(player.finalValue)} · ${floorLabel(player.floor)}`}</title>
-              <line x1="102" x2="111" y1={y} y2={y} stroke={player.color} />
-              <circle cx="112" cy={y} r="3.5" fill={player.color} />
-              <text x="120" y={Math.max(11, Math.min(251, y + (index % 2 ? 11 : -4)))} fill={player.color}>{name}</text>
-            </g>
-          )
-        })}
-        <line x1="102" x2="111" y1={userY} y2={userY} className={`summary-user-marker-line${landed ? ` is-landed ${landingTone}` : ''}`} />
-        <circle cx="112" cy={userY} r="5" fill={userColor} className={`summary-user-marker-dot${landed ? ` is-landed ${landingTone}` : ''}`} />
-        <g className={`summary-user-marker-label${landed ? ` is-landed ${landingTone}` : ''}`} transform={`translate(119 ${userLabelY})`}>
-          <rect width="126" height="34" rx="2" />
-          <text x="5" y="12" className="summary-user-marker-name">{playerName.length > 15 ? `${playerName.slice(0, 14)}…` : playerName}</text>
-          <text x="5" y="27" className="summary-user-marker-value">{money(animatedValue)} · {floorLabel(Math.round(animatedFloor))}</text>
-        </g>
-      </svg>
+        </svg>
+      </div>
       <span className="summary-tower-base">{money(finalValue)} FINAL VALUE</span>
     </aside>
   )

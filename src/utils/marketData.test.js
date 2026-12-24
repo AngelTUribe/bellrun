@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
 import {
+  benchmarkValue,
   LIVE_MARKET_REFRESH_MS,
   loadLiveMarketDay,
   loadMarketDay,
+  STARTING_BALANCE,
   TICKERS,
 } from './marketData.js'
 
@@ -95,4 +97,18 @@ test('a cached simulation is not used when a Twelve Data key is configured', asy
   assert.equal(simulated.source, 'simulation')
   assert.equal(real.source, 'Twelve Data')
   assert.equal(requests.length, 1)
+})
+
+test('the equal-split benchmark is the equal-weight average stock performance', () => {
+  const market = {
+    tickers: [{ symbol: 'A' }, { symbol: 'B' }, { symbol: 'C' }],
+    stocks: {
+      A: { prices: [100, 120] },
+      B: { prices: [100, 90] },
+      C: { prices: [100, 105] },
+    },
+  }
+
+  const averageChange = (benchmarkValue(market, 1) / STARTING_BALANCE - 1) * 100
+  assert.ok(Math.abs(averageChange - 5) < 1e-9)
 })
